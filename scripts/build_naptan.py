@@ -9,6 +9,8 @@ with open(sys.argv[1], encoding="utf-8-sig", newline="") as f:
     reader = csv.DictReader(f)
     assert {"Latitude","Longitude","StopType","ATCOCode","CommonName","Status"} <= set(reader.fieldnames or [])
     for row in reader:
+        if row['ATCOCode'] in ('6490IM222','6490IM1125','6490IM3011','6490IM575','6490IM509'):
+            print('TARGET STOP', {k:row.get(k) for k in ('ATCOCode','CommonName','Latitude','Longitude','Easting','Northing','StopType','Status')})
         try:
             la, lo = float(row["Latitude"]), float(row["Longitude"])
             if abs(la-56.502)<0.08 and abs(lo+2.71)<0.15:
