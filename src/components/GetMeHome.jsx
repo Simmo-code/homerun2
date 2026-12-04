@@ -65,9 +65,11 @@ function toEpoch(t) {
 
 // ── Journey card ────────────────────────────
 
+function arrival(j) { return toEpoch(j.legs?.[j.legs.length-1]?.endTime) || Infinity }
+function category(j) { const modes=(j.legs||[]).map(l=>String(l.mode).toUpperCase()); const rail=modes.some(m=>/RAIL|TRAIN|SUBWAY|TRAM/.test(m)); const bus=modes.includes('BUS'); return rail&&bus?'Mixed':rail?'Train':bus?'Bus':modes.every(m=>m==='WALK')?'Walk':'Other' }
 function JourneyCard({ journey, index, fastest, active, onClick }) {
   const [expanded, setExpanded] = useState(false)
-  const totalMins = Math.round(journey.duration / 60)
+  const totalMins = Math.max(0, Math.round((arrival(journey)-Date.now())/60000))
   const depart = journey.legs?.[0]?.startTime
   const arrive = journey.legs?.[journey.legs.length-1]?.endTime
   const transitLegs = journey.legs?.filter(l => l.mode !== 'WALK') || []
@@ -102,6 +104,7 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
     >
       {/* Card header */}
       <div style={{ padding: '12px 14px' }}>
+        <div style={{fontSize:17,fontWeight:800,marginBottom:8}}>{category(journey)}{walkDist>0 && category(journey)!=='Walk'?' + walking':''}</div>
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '6px' }}>
           <div>
             <div style={{
@@ -109,23 +112,23 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
               color: active ? 'var(--cyan)' : 'var(--text-primary)', lineHeight: 1,
               marginBottom: '4px',
             }}>
-              {fmtMins(journey.duration)}
+              {Number.isFinite(totalMins) ? fmtMins(totalMins*60) : fmtMins(journey.duration)}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
-              {fmtTime(depart)} → {fmtTime(arrive)}
+              Leave {fmtTime(depart)} · Arrive {fmtTime(arrive)}
             </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
             {fastest && (
               <span style={{
-                padding: '3px 8px', borderRadius: '5px', fontSize: '10px', fontWeight: 700, letterSpacing: '1px',
+                padding: '3px 8px', borderRadius: '5px', fontSize: '12px', fontWeight: 700, letterSpacing: '1px',
                 background: 'rgba(0,230,118,0.12)', color: 'var(--live)',
                 border: '1px solid rgba(0,230,118,0.25)',
-              }}>⚡ FASTEST</span>
+              }}>EARLIEST ARRIVAL</span>
             )}
             {urgency !== null && urgency >= 0 && urgency <= 30 && (
               <span style={{
-                padding: '3px 8px', borderRadius: '5px', fontSize: '10px', fontWeight: 700,
+                padding: '3px 8px', borderRadius: '5px', fontSize: '12px', fontWeight: 700,
                 background: urgency <= 5 ? 'rgba(239,68,68,0.15)' : 'rgba(251,191,36,0.12)',
                 color: urgency <= 5 ? '#ef4444' : 'var(--amber)',
                 border: `1px solid ${urgency <= 5 ? 'rgba(239,68,68,0.3)' : 'rgba(251,191,36,0.25)'}`,
@@ -140,9 +143,11 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
         <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px', lineHeight: 1.5 }}>
           {summary}
         </div>
+        <div style={{display:'flex',gap:3,marginBottom:10}}>{journey.legs?.map((l,i)=><div key={i} title={modeStyle(l.mode).label} style={{flex:Math.max(1,legDurationMins(l.startTime,l.endTime)||1),minWidth:24,background:modeStyle(l.mode).color,borderRadius:4,color:'#101820',textAlign:'center',padding:'5px 0'}}>{modeStyle(l.mode).icon}</div>)}</div>
+        <div style={{fontSize:13,color:'var(--cyan)',marginBottom:8}}>{expanded?'Hide journey steps ↑':'View journey steps ↓'}</div>
 
         {/* Stats row */}
-        <div style={{ display: 'flex', gap: '12px', fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+        <div style={{ display: 'flex', gap: '12px', fontSize: '12px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
           {walkDist > 0 && <span>🚶 {fmtDist(walkDist)} walk</span>}
           {transfers > 0 && <span>🔄 {transfers} change{transfers !== 1 ? 's' : ''}</span>}
           {transitLegs.length === 0 && <span>👟 Walking only</span>}
@@ -229,26 +234,26 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
                     {/* From */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '13px', fontWeight: 700, lineHeight: 1.3, marginBottom: '2px' }}>
+                        <div style={{ fontSize: '16px', fontWeight: 700, lineHeight: 1.3, marginBottom: '2px' }}>
                           {isWalk
                             ? `Walk to ${leg.to?.name?.replace('START','your location').replace('END','destination') || 'next stop'}`
                             : `${s.label} ${leg.routeShortName || ''} → ${leg.headsign || leg.to?.name || ''}`
                           }
                         </div>
                         {!isWalk && leg.from?.name && (
-                          <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+                          <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
                             From: {leg.from.name}
                           </div>
                         )}
                         {!isWalk && leg.to?.name && (
-                          <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+                          <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
                             To: {leg.to.name}
                           </div>
                         )}
 
                         {/* Operator info */}
                         {!isWalk && (leg.agencyName || leg.liveStatus?.operator) && (
-                          <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                          <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
                             {leg.agencyName || leg.liveStatus?.operator}
                           </div>
                         )}
@@ -259,7 +264,7 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
                             display: 'inline-flex', alignItems: 'center', gap: '3px',
                             marginTop: '4px', padding: '2px 7px', borderRadius: '4px',
                             background: 'rgba(0,212,255,0.1)', border: '1px solid rgba(0,212,255,0.2)',
-                            fontSize: '10px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--cyan)',
+                            fontSize: '12px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--cyan)',
                           }}>
                             Platform {leg.liveStatus.platform}
                           </div>
@@ -273,7 +278,7 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
                             padding: '2px 7px', borderRadius: '4px',
                             background: `${leg.liveStatus.color}15`,
                             border: `1px solid ${leg.liveStatus.color}30`,
-                            fontSize: '10px', fontFamily: 'var(--font-mono)', fontWeight: 700,
+                            fontSize: '12px', fontFamily: 'var(--font-mono)', fontWeight: 700,
                             color: leg.liveStatus.color,
                           }}>
                             <span>{leg.liveStatus.icon}</span>
@@ -285,12 +290,12 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
                         <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: s.color, fontWeight: 600 }}>
                           {fmtTime(leg.startTime)}
                         </div>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--text-muted)' }}>
+                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--text-muted)' }}>
                           {dur != null ? `${dur} min` : '—'}{dist > 0 ? ` · ${fmtDist(dist)}` : ''}
                         </div>
                         {/* Show arrival time for transit legs */}
                         {!isWalk && leg.endTime && (
-                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--text-muted)', marginTop: '1px' }}>
+                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--text-muted)', marginTop: '1px' }}>
                             arr {fmtTime(leg.endTime)}
                           </div>
                         )}
@@ -299,7 +304,7 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
 
                     {/* Intermediate stops count */}
                     {!isWalk && leg.intermediateStops?.length > 0 && (
-                      <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '3px', fontFamily: 'var(--font-mono)' }}>
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '3px', fontFamily: 'var(--font-mono)' }}>
                         {leg.intermediateStops.length} stop{leg.intermediateStops.length !== 1 ? 's' : ''}
                       </div>
                     )}
@@ -333,6 +338,8 @@ export default function GetMeHome({ from, to, onClose }) {
   const [error,      setError]     = useState(null)
   const [activeIdx,  setActiveIdx] = useState(0)
   const [searched,   setSearched]  = useState(false)
+  const [filter,setFilter]=useState('All')
+  const [sort,setSort]=useState('arrival')
 
   const fetchJourneys = useCallback(async () => {
     if (!from || !to) return
@@ -347,14 +354,14 @@ export default function GetMeHome({ from, to, onClose }) {
       now.setMinutes(now.getMinutes() + 2)
       const datetime = now.toISOString().slice(0, 16)
 
-      const url = `${TRANSITOUS}?fromPlace=${from.lat},${from.lon}&toPlace=${to.lat},${to.lon}&numItineraries=5&datetime=${datetime}`
-      const res = await fetch(url)
+      const url = `${TRANSITOUS}?fromPlace=${from.lat},${from.lon}&toPlace=${to.lat},${to.lon}&numItineraries=10&datetime=${datetime}`
+      const res = await fetch(url,{signal:AbortSignal.timeout(25000)})
       if (!res.ok) throw new Error(`API error ${res.status}`)
       const data = await res.json()
 
       if (data.error) throw new Error(data.error)
 
-      const itins = data.itineraries || []
+      const itins = data.itineraries || data.plan?.itineraries || []
       if (itins.length === 0) throw new Error('No routes found — try a different time or destination')
 
       // Enrich rail legs with live Darwin data (platform, delays, cancellations)
@@ -408,7 +415,7 @@ export default function GetMeHome({ from, to, onClose }) {
       })
 
       // Sort by duration
-      enriched.sort((a, b) => a.duration - b.duration)
+      enriched.sort((a,b)=>arrival(a)-arrival(b))
       if (enriched[0]) enriched[0].fastest = true
 
       setJourneys(enriched)
@@ -425,6 +432,7 @@ export default function GetMeHome({ from, to, onClose }) {
     if (from && to) fetchJourneys()
   }, [])
 
+  const visible=journeys.filter(j=>filter==='All'||category(j)===filter).slice().sort((a,b)=>sort==='walk'?(a.walkDistance||0)-(b.walkDistance||0):sort==='changes'?a.legs.filter(l=>l.mode!=='WALK').length-b.legs.filter(l=>l.mode!=='WALK').length:arrival(a)-arrival(b))
   if (!from || !to) return null
 
   return (
@@ -465,7 +473,7 @@ export default function GetMeHome({ from, to, onClose }) {
               🏠 Get Me Home
             </div>
             <div style={{
-              fontSize: '11px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)',
+              fontSize: '13px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)',
               whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
             }}>
               {from.name.split(',')[0]} → {to.name.split(',')[0]}
@@ -490,7 +498,7 @@ export default function GetMeHome({ from, to, onClose }) {
           {/* Loading */}
           {loading && (
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px', fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--cyan)', letterSpacing: '2px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px', fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--cyan)', letterSpacing: '2px' }}>
                 <div style={{ width:'10px',height:'10px',border:'2px solid var(--cyan)',borderTopColor:'transparent',borderRadius:'50%',animation:'spin 0.8s linear infinite' }}/>
                 SCANNING TRANSIT NETWORKS…
               </div>
@@ -529,11 +537,14 @@ export default function GetMeHome({ from, to, onClose }) {
               <div style={{ fontFamily: 'var(--font-mono)', fontSize: '9px', color: 'var(--text-muted)', letterSpacing: '2px', marginBottom: '10px' }}>
                 // {journeys.length} ROUTES FOUND · TAP TO EXPAND STEPS
               </div>
-              {journeys.map((j, i) => (
+              <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:12}}>{['All','Train','Bus','Mixed','Walk','Other'].map(f=><button key={f} onClick={()=>setFilter(f)} style={{padding:'9px 12px',borderRadius:8,border:'1px solid var(--border-default)',background:filter===f?'var(--cyan)':'var(--surface-2)',color:filter===f?'#101820':'var(--text-primary)',fontSize:14}}>{f}</button>)}</div>
+              <label style={{display:'block',marginBottom:12,fontSize:14}}>Sort by <select value={sort} onChange={e=>setSort(e.target.value)} style={{padding:8,background:'var(--surface-2)',color:'var(--text-primary)'}}><option value="arrival">Earliest arrival</option><option value="walk">Least walking</option><option value="changes">Fewest changes</option></select></label>
+              {!visible.length && <p>No returned routes match this filter.</p>}
+              {visible.map((j, i) => (
                 <JourneyCard
-                  key={i} journey={j} index={i}
-                  fastest={j.fastest} active={i === activeIdx}
-                  onClick={() => setActiveIdx(i)}
+                  key={journeys.indexOf(j)} journey={j} index={i}
+                  fastest={j.fastest} active={journeys.indexOf(j) === activeIdx}
+                  onClick={() => setActiveIdx(journeys.indexOf(j))}
                 />
               ))}
             </div>
@@ -541,7 +552,7 @@ export default function GetMeHome({ from, to, onClose }) {
 
           {/* No results yet */}
           {!loading && !error && journeys.length === 0 && searched && (
-            <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: '11px', lineHeight: 2 }}>
+            <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: '13px', lineHeight: 2 }}>
               <div style={{ fontSize: '32px', marginBottom: '12px', opacity: 0.3 }}>🚌</div>
               No routes found<br/>
               Check destination or try later
