@@ -2,9 +2,8 @@
 import { useState, useCallback, useRef } from 'react'
 
 const TILE_LAYERS = {
-  street:    { name: 'Street',    emoji: '🗺️', url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png' },
+  street:    { name: 'Street',    emoji: '🗺️', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' },
   satellite: { name: 'Satellite', emoji: '🛰️', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}' },
-  dark:      { name: 'Dark',      emoji: '🌑', url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png' },
   topo:      { name: 'Topo',      emoji: '⛰️', url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png' },
 }
 
@@ -179,7 +178,7 @@ out body;`
     const L = window.L
     if (!L) return
     L.tileLayer(TILE_LAYERS[key].url, {
-      attribution: '© OpenStreetMap contributors',
+      attribution: key === 'satellite' ? 'Tiles © Esri' : key === 'topo' ? '© OpenStreetMap contributors, © OpenTopoMap (CC-BY-SA)' : '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
       maxZoom: 19,
     }).addTo(map)
     setActiveLayer(key)
