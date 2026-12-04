@@ -3,10 +3,16 @@ out = pathlib.Path("public/naptan")
 out.mkdir(parents=True, exist_ok=True)
 tiles = collections.defaultdict(list)
 rail = []
+local_counts = collections.Counter()
 with open(sys.argv[1], encoding="utf-8-sig", newline="") as f:
     reader = csv.DictReader(f)
     assert {"Latitude","Longitude","StopType","ATCOCode","CommonName","Status"} <= set(reader.fieldnames or [])
     for row in reader:
+        try:
+            la, lo = float(row["Latitude"]), float(row["Longitude"])
+            if abs(la-56.502)<0.08 and abs(lo+2.71)<0.15:
+                local_counts[(row["StopType"],row["Status"])] += 1
+        except (ValueError, TypeError): pass
         if row["Status"].lower() != "active": continue
         kind = row["StopType"]
         if kind not in ("BCT","BCS","BST","RLY","RSE"): continue
@@ -24,3 +30,6 @@ for key, rows in tiles.items():
 (out/"index.json").write_text(json.dumps(list(tiles)),encoding="utf-8")
 (out/"NOTICE.txt").write_text("Contains public sector information licensed under the Open Government Licence v3.0. Source: Department for Transport NaPTAN. https://naptan.dft.gov.uk/\n")
 print(len(rail), "rail access points;", sum(map(len,tiles.values())), "bus access points")
+
+print('Carnoustie raw stop types/status:', dict(local_counts))
+print('Carnoustie tile counts:', {k:len(tiles.get(k,[])) for k in ['225_-12','225_-11','226_-12','226_-11']})
