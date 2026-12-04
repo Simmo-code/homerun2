@@ -4,6 +4,7 @@ out.mkdir(parents=True, exist_ok=True)
 tiles = collections.defaultdict(list)
 rail = []
 local_counts = collections.Counter()
+local_bus = []
 with open(sys.argv[1], encoding="utf-8-sig", newline="") as f:
     reader = csv.DictReader(f)
     assert {"Latitude","Longitude","StopType","ATCOCode","CommonName","Status"} <= set(reader.fieldnames or [])
@@ -12,6 +13,7 @@ with open(sys.argv[1], encoding="utf-8-sig", newline="") as f:
             la, lo = float(row["Latitude"]), float(row["Longitude"])
             if abs(la-56.502)<0.08 and abs(lo+2.71)<0.15:
                 local_counts[(row["StopType"],row["Status"])] += 1
+                if row["StopType"] == "BCT": local_bus.append((row["CommonName"],la,lo,row["Status"]))
         except (ValueError, TypeError): pass
         if row["Status"].lower() != "active": continue
         kind = row["StopType"]
@@ -33,3 +35,5 @@ print(len(rail), "rail access points;", sum(map(len,tiles.values())), "bus acces
 
 print('Carnoustie raw stop types/status:', dict(local_counts))
 print('Carnoustie tile counts:', {k:len(tiles.get(k,[])) for k in ['225_-12','225_-11','226_-12','226_-11']})
+
+print('Local raw bus records:', local_bus)
