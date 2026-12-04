@@ -7,6 +7,10 @@ on:
   schedule:
     - cron: '23 4 * * 1'
 
+concurrency:
+  group: homerun-pages
+  cancel-in-progress: true
+
 permissions:
   contents: read
   pages: write
