@@ -21,6 +21,10 @@ const MODE_STYLE = {
   WALK:          { icon: '🚶', color: '#4ade80', label: 'Walk' },
   BUS:           { icon: '🚌', color: '#f59e0b', label: 'Bus' },
   RAIL:          { icon: '🚆', color: '#00d4ff', label: 'Train' },
+  NIGHT_RAIL: { icon: '🚆', color: '#00d4ff', label: 'Sleeper train' },
+  LONG_DISTANCE: { icon: '🚆', color: '#00d4ff', label: 'Long-distance train' },
+  HIGHSPEED_RAIL: { icon: '🚆', color: '#00d4ff', label: 'Train' },
+  REGIONAL_FAST_RAIL: { icon: '🚆', color: '#00d4ff', label: 'Train' },
   REGIONAL_RAIL: { icon: '🚆', color: '#00d4ff', label: 'Train' },
   SUBWAY:        { icon: '🚇', color: '#00e5ff', label: 'Tube' },
   TRAM:          { icon: '🚋', color: '#ec4899', label: 'Tram' },
@@ -66,7 +70,7 @@ function toEpoch(t) {
 // ── Journey card ────────────────────────────
 
 function arrival(j) { return toEpoch(j.legs?.[j.legs.length-1]?.endTime) || Infinity }
-function category(j) { const modes=(j.legs||[]).map(l=>String(l.mode).toUpperCase()); const rail=modes.some(m=>/RAIL|TRAIN|SUBWAY|TRAM/.test(m)); const bus=modes.includes('BUS'); return rail&&bus?'Mixed':rail?'Train':bus?'Bus':modes.every(m=>m==='WALK')?'Walk':'Other' }
+function category(j) { const modes=(j.legs||[]).map(l=>String(l.mode).toUpperCase()); const rail=modes.some(m=>/RAIL|TRAIN|LONG_DISTANCE|SUBURBAN|SUBWAY|TRAM/.test(m)); const bus=modes.includes('BUS'); return rail&&bus?'Mixed':rail?'Train':bus?'Bus':modes.every(m=>m==='WALK')?'Walk':'Other' }
 function JourneyCard({ journey, index, fastest, active, onClick }) {
   const [expanded, setExpanded] = useState(false)
   const totalMins = Math.max(0, Math.round((arrival(journey)-Date.now())/60000))
@@ -115,7 +119,7 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
               {Number.isFinite(totalMins) ? fmtMins(totalMins*60) : fmtMins(journey.duration)}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
-              Leave {fmtTime(depart)} · Arrive {fmtTime(arrive)}
+              Leave {fmtTime(depart)} · Arrive {fmtTime(arrive)} {arrive && depart && new Date(arrive).toDateString()!==new Date(depart).toDateString() ? new Date(arrive).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}) : ''}
             </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
@@ -350,19 +354,30 @@ export default function GetMeHome({ from, to, onClose }) {
 
     try {
       const now = new Date()
-      // Round up to next 2 minutes
-      now.setMinutes(now.getMinutes() + 2)
-      const datetime = now.toISOString().slice(0, 16)
-
-      const url = `${TRANSITOUS}?fromPlace=${from.lat},${from.lon}&toPlace=${to.lat},${to.lon}&numItineraries=10&datetime=${datetime}`
-      const res = await fetch(url,{signal:AbortSignal.timeout(25000)})
-      if (!res.ok) throw new Error(`API error ${res.status}`)
-      const data = await res.json()
-
-      if (data.error) throw new Error(data.error)
-
-      const itins = data.itineraries || data.plan?.itineraries || []
-      if (itins.length === 0) throw new Error('No routes found — try a different time or destination')
+      const railModes = 'RAIL,HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_FAST_RAIL,REGIONAL_RAIL'
+      async function search(time, modes) {
+        const params = new URLSearchParams({fromPlace:from.lat+','+from.lon,toPlace:to.lat+','+to.lon,time:time.toISOString(),numItineraries:'10',searchWindow:'7200',maxPreTransitTime:'1800',maxPostTransitTime:'1800'})
+        if(modes) params.set('transitModes',modes)
+        const res=await fetch(TRANSITOUS+'?'+params,{signal:AbortSignal.timeout(25000)})
+        if(!res.ok) throw new Error('Routing API error '+res.status)
+        const data=await res.json()
+        if(data.error) throw new Error(String(data.error))
+        return data.itineraries || data.plan?.itineraries || []
+      }
+      const results=await Promise.allSettled([search(now),search(now,railModes)])
+      let candidates=results.flatMap(r=>r.status==='fulfilled'?r.value:[])
+      if(!candidates.length && results.some(r=>r.status==='fulfilled')) {
+        const later=new Date(now.getTime()+6*3600000)
+        try { candidates=await search(later) } catch(e) { console.warn('Later search failed',e) }
+      }
+      const seen=new Set()
+      const itins=candidates.filter(j=>{
+        if(!j.legs?.length)return false
+        const key=JSON.stringify(j.legs.map(l=>[l.mode,l.startTime,l.endTime,l.from?.name,l.to?.name]))
+        if(seen.has(key))return false
+        seen.add(key);return true
+      })
+      if(!itins.length) throw new Error(results.every(r=>r.status==='rejected')?'Routing service unavailable — try again':'No routes returned — check National Rail for other services')
 
       // Enrich rail legs with live Darwin data (platform, delays, cancellations)
       let enriched = itins
