@@ -192,14 +192,20 @@ export default function App() {
       const allItems = Object.values(scan).flat().slice(0, 12)
       if (allItems.length > 0) fitItems([{ lat: loc.lat, lon: loc.lon }, ...allItems])
       const total = Object.values(scan).flat().length + taxis.length
-      showToast(`✅ Found ${total} transport options`, 'success')
+      if (scan.scanWarnings?.length) {
+        showToast(`⚠️ Found ${total} options; unavailable: ${scan.scanWarnings.join(', ')}. Retry scan.`, 'warn')
+      } else if (!total) {
+        showToast('No nearby transport found in the searched area', 'warn')
+      } else {
+        showToast(`✅ Found ${total} transport options`, 'success')
+      }
 
       // ── Start BODS live bus fetch + auto-refresh ──
       startLiveBusRefresh(loc.lat, loc.lon, scan.bus || [])
 
     } catch {
       setScanState('done')
-      showToast('⚠️ Scan partial — check connection', 'warn')
+      showToast('⚠️ Transport scan failed — check connection and retry', 'warn')
     }
     scanningRef.current = false
   }, [drawScanRings, drawTransportMarkers, drawWalkLines, fitItems, flyTo, showToast, startLiveBusRefresh, clearLiveBuses, clearBusRoute])
