@@ -26,7 +26,11 @@ export async function naptanNearby(lat, lon, mode) {
         const key=y+'_'+x
         if(index.has(key)) keys.push(key)
       }
-    rows = (await Promise.all(keys.map(load))).flat()
+    const tiles = await Promise.allSettled(keys.map(async key => {
+      try { return await load(key) } catch { return await load(key) }
+    }))
+    rows = tiles.flatMap(t => t.status === 'fulfilled' && Array.isArray(t.value) ? t.value : [])
+    if (!rows.length && tiles.some(t => t.status === 'rejected')) throw new Error('NaPTAN bus tiles unavailable')
   }
   const max = mode === 'train' ? 32000 : 8000
   const found = rows.map(row => ({row, dist:distance(lat,lon,row)})).filter(x=>x.dist<=max).sort((a,b)=>a.dist-b.dist)
