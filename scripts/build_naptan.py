@@ -1,4 +1,7 @@
 import csv, json, math, pathlib, sys, collections
+from pyproj import Transformer
+transformer = Transformer.from_crs('EPSG:27700', 'EPSG:4326', always_xy=True)
+converted = 0
 out = pathlib.Path("public/naptan")
 out.mkdir(parents=True, exist_ok=True)
 tiles = collections.defaultdict(list)
@@ -22,7 +25,11 @@ with open(sys.argv[1], encoding="utf-8-sig", newline="") as f:
         if kind not in ("BCT","BCS","BST","RLY","RSE"): continue
         try:
             lat, lon = float(row["Latitude"]), float(row["Longitude"])
-        except (ValueError, TypeError): continue
+        except (ValueError, TypeError):
+            try:
+                lon, lat = transformer.transform(float(row["Easting"]), float(row["Northing"]), errcheck=True)
+                converted += 1
+            except (ValueError, TypeError, KeyError, RuntimeError): continue
         if not (49 <= lat <= 61 and -9 <= lon <= 3): continue
         item = [row["ATCOCode"],round(lat,5),round(lon,5),row["CommonName"],kind,row.get("Indicator","")]
         if kind in ("RLY","RSE"): rail.append(item)
@@ -39,3 +46,5 @@ print('Carnoustie raw stop types/status:', dict(local_counts))
 print('Carnoustie tile counts:', {k:len(tiles.get(k,[])) for k in ['225_-12','225_-11','226_-12','226_-11']})
 
 print('Local raw bus records:', local_bus)
+
+print('Converted missing latitude/longitude from British National Grid:', converted)
