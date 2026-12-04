@@ -24,6 +24,7 @@ jobs:
       - name: Prepare NaPTAN transport locations
         run: |
           curl --fail --location --retry 3 --max-time 180 'https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=csv' -o /tmp/naptan.csv
+          python3 -m pip install pyproj
           python3 scripts/build_naptan.py /tmp/naptan.csv
       - name: Diagnose Angus regional NaPTAN coverage
         continue-on-error: true
