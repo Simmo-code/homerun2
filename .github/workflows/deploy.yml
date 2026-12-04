@@ -25,6 +25,23 @@ jobs:
         run: |
           curl --fail --location --retry 3 --max-time 180 'https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=csv' -o /tmp/naptan.csv
           python3 scripts/build_naptan.py /tmp/naptan.csv
+      - name: Diagnose Angus regional NaPTAN coverage
+        continue-on-error: true
+        run: |
+          curl --fail --location --retry 2 --max-time 90 'https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=csv&atcoAreaCodes=649' -o /tmp/angus.csv
+          python3 - <<'PY'
+          import csv, math, collections
+          with open('/tmp/angus.csv',encoding='utf-8-sig') as f:
+              rows=list(csv.DictReader(f))
+          print('Regional rows:',len(rows))
+          print('Area prefixes:',collections.Counter(r.get('ATCOCode','')[:3] for r in rows))
+          for r in rows:
+              try:
+                  lat,lon=float(r['Latitude']),float(r['Longitude'])
+                  d=111000*math.hypot(lat-56.502,(lon+2.71)*math.cos(math.radians(56.502)))
+                  if d<3000 and r['StopType']=='BCT': print(r['CommonName'],r['ATCOCode'],round(d),r['Status'])
+              except (ValueError,TypeError): pass
+          PY
       - run: npm run build
       - name: Diagnose Carnoustie transport lookup
         run: node scripts/test_naptan.mjs dist
