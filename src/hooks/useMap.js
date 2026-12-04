@@ -2,8 +2,8 @@
 import { useEffect, useRef, useCallback } from 'react'
 import L from 'leaflet'
 
-const TILES = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
-const ATTRIB = '© <a href="https://openstreetmap.org">OSM</a> © <a href="https://carto.com">CartoDB</a>'
+const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+const ATTRIB = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
 
 // Transport marker config
 const MARKER_CFG = {
@@ -81,7 +81,7 @@ export function useMap(containerRef) {
       center: [54, -2], zoom: 6,
       zoomControl: false, preferCanvas: true,
     })
-    L.tileLayer(TILES, { attribution: ATTRIB, subdomains: 'abcd', maxZoom: 20 }).addTo(map)
+    L.tileLayer(TILES, { attribution: ATTRIB, maxNativeZoom: 19, maxZoom: 20 }).addTo(map)
     L.control.zoom({ position: 'bottomright' }).addTo(map)
 
     // Long press to drop pin — works on both desktop and mobile
