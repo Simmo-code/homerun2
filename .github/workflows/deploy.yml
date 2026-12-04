@@ -3,6 +3,9 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * 1'
 
 permissions:
   contents: read
@@ -18,6 +21,10 @@ jobs:
         with:
           node-version: 20
       - run: npm install
+      - name: Prepare NaPTAN transport locations
+        run: |
+          curl --fail --location --retry 3 --max-time 180 'https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=csv' -o /tmp/naptan.csv
+          python3 scripts/build_naptan.py /tmp/naptan.csv
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
