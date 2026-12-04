@@ -11,33 +11,30 @@ const NOMINATIM  = 'https://nominatim.openstreetmap.org'
 const OSRM       = 'https://router.project-osrm.org'
 const OVERPASS_MIRRORS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.osm.ch/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
 ]
 
 async function overpassQuery(query) {
+  let empty = null
   for (const mirror of OVERPASS_MIRRORS) {
     try {
       const res = await fetch(mirror, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: 'data=' + encodeURIComponent(query),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(22000),
       })
       if (!res.ok) throw new Error('HTTP ' + res.status)
       const data = await res.json()
-      // If mirror returned 0 elements, try the next one — might have incomplete data
-      if (!data.elements || data.elements.length === 0) {
-        console.warn('Overpass mirror returned 0 elements:', mirror)
-        continue
-      }
-      return data
+      if (!Array.isArray(data.elements) || data.remark) throw new Error(data.remark || 'Invalid response')
+      if (data.elements.length) return data
+      empty = data
     } catch (err) {
       console.warn('Overpass mirror failed:', mirror, err.message)
     }
   }
-  // If all mirrors returned 0 or failed, return empty rather than throwing
-  return { elements: [] }
+  if (empty) return empty
+  throw new Error('Transport data servers unavailable')
 }
 const TRANSITOUS = 'https://api.transitous.org/api/v1'
 const UA         = { 'User-Agent': 'HOMERUN-v2/1.0 (transit-navigator)' }
@@ -131,46 +128,29 @@ export async function fetchTransitRoute(from, to) {
 // Scans for ALL transport infrastructure in expanding rings
 
 export async function deepScan(lat, lon) {
-  const query = `
-[out:json][timeout:25];
-(
-  node["highway"="bus_stop"](around:8000,${lat},${lon});
-  node["public_transport"="stop_position"]["bus"="yes"](around:8000,${lat},${lon});
-  node["public_transport"="platform"](around:8000,${lat},${lon});
-
-  node["railway"="station"](around:32000,${lat},${lon});
-  node["railway"="halt"](around:32000,${lat},${lon});
-  node["railway"="tram_stop"](around:10000,${lat},${lon});
-  node["railway"="subway_entrance"](around:2000,${lat},${lon});
-
-  node["amenity"="taxi"](around:8000,${lat},${lon});
-  node["amenity"="car_rental"](around:5000,${lat},${lon});
-  node["amenity"="car_sharing"](around:3000,${lat},${lon});
-  node["amenity"="bicycle_rental"](around:2000,${lat},${lon});
-  node["amenity"="ferry_terminal"](around:32000,${lat},${lon});
-  node["amenity"="bus_station"](around:16000,${lat},${lon});
-
-  node["aeroway"="aerodrome"](around:30000,${lat},${lon});
-  node["aeroway"="helipad"](around:15000,${lat},${lon});
-
-  node["highway"="bus_stop"]["network"~"National Express|Megabus|FlixBus",i](around:10000,${lat},${lon});
-  node["amenity"="coach_stop"](around:10000,${lat},${lon});
-  node["highway"="bus_stop"]["operator"~"National Express|Megabus",i](around:10000,${lat},${lon});
-
-  node["leisure"="slipway"](around:10000,${lat},${lon});
-
-  node["amenity"="charging_station"]["motorcar"="yes"](around:5000,${lat},${lon});
-);
-out body;
-`
-
-  try {
-    const data = await overpassQuery(query)
-    return classifyResults(data.elements || [], lat, lon)
-  } catch {
-    console.warn('All Overpass mirrors failed')
-    return emptyResults()
+  const query = (selectors) => overpassQuery('[out:json][timeout:18];(' + selectors.join(';') + ';);out body center;')
+  const nearby = async (tags, radii) => {
+    for (const radius of radii) {
+      const data = await query(tags.map(tag => 'nwr' + tag + '(around:' + radius + ',' + lat + ',' + lon + ')'))
+      if (data.elements.length || radius === radii[radii.length - 1]) return data.elements
+    }
   }
+  const groups = await Promise.allSettled([
+    nearby(['["highway"="bus_stop"]','["public_transport"="platform"]["bus"="yes"]','["amenity"="bus_station"]'], [2500,8000]),
+    nearby(['["railway"="station"]','["railway"="halt"]'], [8000,32000]),
+    query(['["railway"="tram_stop"]','["railway"="subway_entrance"]','["amenity"="taxi"]','["amenity"="car_rental"]','["amenity"="car_sharing"]','["amenity"="bicycle_rental"]','["amenity"="ferry_terminal"]','["aeroway"="aerodrome"]','["aeroway"="helipad"]','["amenity"="coach_stop"]','["leisure"="slipway"]','["amenity"="charging_station"]["motorcar"="yes"]'].map(tag => 'nwr' + tag + '(around:8000,' + lat + ',' + lon + ')')).then(data => data.elements)
+  ])
+  if (groups.every(g => g.status === 'rejected')) throw new Error('All transport searches failed')
+  const seen = new Set()
+  const elements = groups.flatMap(g => g.status === 'fulfilled' ? g.value : []).filter(el => {
+    const key = el.type + ':' + el.id
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }).map(el => ({...el, lat: el.lat ?? el.center?.lat, lon: el.lon ?? el.center?.lon}))
+  const results = classifyResults(elements, lat, lon)
+  Object.defineProperty(results, 'scanWarnings', {value: groups.flatMap((g,i) => g.status === 'rejected' ? [['Bus stops','Railway stations','Other transport'][i]] : []), enumerable: false})
+  return results
 }
 
 // Also scan for local taxi companies by name/phone
