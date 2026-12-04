@@ -13,15 +13,16 @@ function distance(lat, lon, row) {
   const a = Math.sin((row[1]-lat)*rad/2)**2 + Math.cos(lat*rad)*Math.cos(row[1]*rad)*Math.sin((row[2]-lon)*rad/2)**2
   return 6371000*2*Math.asin(Math.sqrt(Math.min(1,a)))
 }
-export async function naptanNearby(lat, lon, mode) {
+export async function naptanNearby(lat, lon, mode, busRadius = 8000) {
   if (lat < 49 || lat > 61 || lon < -9 || lon > 3) return []
   let rows
   if (mode === 'train') rows = await load('rail')
   else {
     const index = new Set((await load('index')).map(String))
     const keys = []
-    const dx = 0.08 / Math.cos(lat*Math.PI/180)
-    for (let y=Math.floor((lat-.08)*4);y<=Math.floor((lat+.08)*4);y++)
+    const dy = busRadius / 110000
+    const dx = dy / Math.cos(lat*Math.PI/180)
+    for (let y=Math.floor((lat-dy)*4);y<=Math.floor((lat+dy)*4);y++)
       for (let x=Math.floor((lon-dx)*4);x<=Math.floor((lon+dx)*4);x++) {
         const key=y+'_'+x
         if(index.has(key)) keys.push(key)
@@ -34,7 +35,7 @@ export async function naptanNearby(lat, lon, mode) {
     console.info('NaPTAN bus rows loaded', rows.length, rows.slice(0,2))
     if (!rows.length && tiles.some(t => t.status === 'rejected')) throw new Error('NaPTAN bus tiles unavailable')
   }
-  const max = mode === 'train' ? 32000 : 8000
+  const max = mode === 'train' ? 32000 : busRadius
   const found = rows.map(row => ({row, dist:distance(lat,lon,row)})).filter(x=>x.dist<=max).sort((a,b)=>a.dist-b.dist)
   if (mode === 'bus') console.info('NaPTAN bus stops within radius', found.length, rows.length ? Math.min(...rows.map(row=>distance(lat,lon,row))) : null)
   const unique = []
