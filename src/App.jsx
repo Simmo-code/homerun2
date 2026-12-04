@@ -197,7 +197,7 @@ export default function App() {
       } else if (!total) {
         showToast('No nearby transport found in the searched area', 'warn')
       } else {
-        showToast(`✅ Found ${total} transport options`, 'success')
+        showToast(`Found ${scan.bus.length} bus stops, ${scan.train.length} rail locations (${total} total)`, 'success')
       }
 
       // ── Start BODS live bus fetch + auto-refresh ──
