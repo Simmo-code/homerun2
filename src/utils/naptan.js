@@ -18,7 +18,7 @@ export async function naptanNearby(lat, lon, mode) {
   let rows
   if (mode === 'train') rows = await load('rail')
   else {
-    const index = new Set(await load('index'))
+    const index = new Set((await load('index')).map(String))
     const keys = []
     const dx = 0.08 / Math.cos(lat*Math.PI/180)
     for (let y=Math.floor((lat-.08)*4);y<=Math.floor((lat+.08)*4);y++)
@@ -26,14 +26,17 @@ export async function naptanNearby(lat, lon, mode) {
         const key=y+'_'+x
         if(index.has(key)) keys.push(key)
       }
+    console.info('NaPTAN bus tile lookup', {lat, lon, keys, indexSize:index.size})
     const tiles = await Promise.allSettled(keys.map(async key => {
       try { return await load(key) } catch { return await load(key) }
     }))
     rows = tiles.flatMap(t => t.status === 'fulfilled' && Array.isArray(t.value) ? t.value : [])
+    console.info('NaPTAN bus rows loaded', rows.length, rows.slice(0,2))
     if (!rows.length && tiles.some(t => t.status === 'rejected')) throw new Error('NaPTAN bus tiles unavailable')
   }
   const max = mode === 'train' ? 32000 : 8000
   const found = rows.map(row => ({row, dist:distance(lat,lon,row)})).filter(x=>x.dist<=max).sort((a,b)=>a.dist-b.dist)
+  if (mode === 'bus') console.info('NaPTAN bus stops within radius', found.length, rows.length ? Math.min(...rows.map(row=>distance(lat,lon,row))) : null)
   const unique = []
   for (const item of found) {
     if(mode==='train' && unique.some(x=>x.row[3]===item.row[3] && distance(x.row[1],x.row[2],item.row)<500)) continue
