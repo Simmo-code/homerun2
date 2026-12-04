@@ -138,7 +138,10 @@ export async function deepScan(lat, lon) {
   }
   const primary = async (mode, tags, radii) => {
     try { const rows = await naptanNearby(lat, lon, mode); if (rows.length) return rows } catch (e) { console.warn('NaPTAN unavailable', mode, e.message) }
-    return nearby(tags, radii)
+    try { const rows = await nearby(tags, radii); if (rows.length || mode !== 'bus') return rows } catch (e) { if (mode !== 'bus') throw e }
+    const expanded = await naptanNearby(lat, lon, 'bus', 16000)
+    if (!expanded.length) throw new Error('No bus data available from either source')
+    return expanded
   }
   const groups = await Promise.allSettled([
     primary('bus', ['["highway"="bus_stop"]','["public_transport"="platform"]["bus"="yes"]','["amenity"="bus_station"]'], [2500,8000]),
