@@ -4,6 +4,7 @@
 // With live Darwin train verification + BODS live buses
 // ═══════════════════════════════════════════════
 
+import { naptanNearby } from './naptan.js'
 import { enrichAllItineraries } from './darwinLive.js'
 import { fetchLiveBuses, matchBusesToStops } from './bodsLiveBus.js'
 
@@ -135,9 +136,13 @@ export async function deepScan(lat, lon) {
       if (data.elements.length || radius === radii[radii.length - 1]) return data.elements
     }
   }
+  const primary = async (mode, tags, radii) => {
+    try { const rows = await naptanNearby(lat, lon, mode); if (rows.length) return rows } catch (e) { console.warn('NaPTAN unavailable', mode, e.message) }
+    return nearby(tags, radii)
+  }
   const groups = await Promise.allSettled([
-    nearby(['["highway"="bus_stop"]','["public_transport"="platform"]["bus"="yes"]','["amenity"="bus_station"]'], [2500,8000]),
-    nearby(['["railway"="station"]','["railway"="halt"]'], [8000,32000]),
+    primary('bus', ['["highway"="bus_stop"]','["public_transport"="platform"]["bus"="yes"]','["amenity"="bus_station"]'], [2500,8000]),
+    primary('train', ['["railway"="station"]','["railway"="halt"]'], [8000,32000]),
     query(['["railway"="tram_stop"]','["railway"="subway_entrance"]','["amenity"="taxi"]','["amenity"="car_rental"]','["amenity"="car_sharing"]','["amenity"="bicycle_rental"]','["amenity"="ferry_terminal"]','["aeroway"="aerodrome"]','["aeroway"="helipad"]','["amenity"="coach_stop"]','["leisure"="slipway"]','["amenity"="charging_station"]["motorcar"="yes"]'].map(tag => 'nwr' + tag + '(around:8000,' + lat + ',' + lon + ')')).then(data => data.elements)
   ])
   if (groups.every(g => g.status === 'rejected')) throw new Error('All transport searches failed')
