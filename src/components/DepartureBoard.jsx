@@ -42,7 +42,7 @@ function MinuteBadge({ mins, cancelled, delayed }) {
 }
  
 // Train departure row — shows platform, destination, operator
-function TrainRow({ dep, idx }) {
+function TrainRow({ dep, idx, walkMins }) {
   return (
     <div style={{
       display: 'flex', alignItems: 'center', gap: '10px',
@@ -82,6 +82,7 @@ function TrainRow({ dep, idx }) {
           textDecoration: dep.cancelled ? 'line-through' : 'none',
           whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
         }}>{dep.destination}</div>
+        {walkMins!=null && !dep.cancelled && Number.isFinite(dep.minutesUntil) && <div style={{fontSize:11,color:dep.minutesUntil<walkMins+5?'#f59e0b':'#4ade80',marginTop:4}}>{dep.minutesUntil<walkMins+5?'Unlikely to catch on foot':'Walking time allows connection (estimated)'}</div>}
         {dep.operator && (
           <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '1px' }}>{dep.operator}</div>
         )}
@@ -187,6 +188,7 @@ function TaxiPanel({ item }) {
 export default function DepartureBoard({ item, walkInfo, onClose, onGetMeHome, onNoData }) {
   const [departures, setDepartures] = useState([])
   const [stationName, setStationName] = useState('')
+  const [crsCode,setCrsCode]=useState(null)
   const [loading, setLoading]       = useState(false)
   const [source, setSource]         = useState(null) // 'nationalrail' | 'transitous' | 'placeholder'
  
@@ -197,6 +199,9 @@ export default function DepartureBoard({ item, walkInfo, onClose, onGetMeHome, o
  
     setLoading(true)
     setDepartures([])
+    setCrsCode(null)
+    setStationName('')
+    setSource(null)
  
     const load = async () => {
       // Try National Rail first for train stations
@@ -207,6 +212,7 @@ export default function DepartureBoard({ item, walkInfo, onClose, onGetMeHome, o
           console.info(item.label, 'not found in NR database - treating as transit stop')
         }
         if (crs) {
+          setCrsCode(crs)
           const data = await fetchTrainDepartures(crs)
           if (data?.departures?.length > 0) {
             setDepartures(data.departures)
@@ -340,6 +346,7 @@ export default function DepartureBoard({ item, walkInfo, onClose, onGetMeHome, o
         {/* Body */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '12px 14px' }}>
  
+          {isTrain && <div style={{display:'flex',flexWrap:'wrap',gap:8,marginBottom:14}}>{[{label:'TIGER station boards',url:'https://tiger.worldline.global/toc/NR'},{label:'National Rail departures',url:'https://www.nationalrail.co.uk/live-trains/'+(crsCode?'?live_trains_finder_type=departures&live_trains_origin='+encodeURIComponent(crsCode):'')},{label:'Realtime Trains',url:'https://www.realtimetrains.co.uk/search/'}].map(link=><a key={link.label} href={link.url} target="_blank" rel="noopener noreferrer" style={{padding:'9px 12px',border:'1px solid var(--border-default)',borderRadius:8,color:'var(--cyan)',fontSize:13,textDecoration:'none'}}>{link.label} ↗</a>)}</div>}
           {isTaxi && <TaxiPanel item={item}/>}
  
           {isHire && (
@@ -426,7 +433,7 @@ export default function DepartureBoard({ item, walkInfo, onClose, onGetMeHome, o
               )}
               {!loading && departures.map((dep, i) =>
                 isTrain
-                  ? <TrainRow key={i} dep={dep} idx={i}/>
+                  ? <TrainRow key={i} dep={dep} idx={i} walkMins={source==='nationalrail'&&walkInfo?.distance!=null?Math.ceil(walkInfo.distance/80):null}/>
                   : <BusRow   key={i} dep={dep} idx={i}/>
               )}
             </div>
@@ -445,7 +452,7 @@ export default function DepartureBoard({ item, walkInfo, onClose, onGetMeHome, o
                 letterSpacing: '1px', cursor: 'pointer',
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
               }}
-            >🏠 GET ME HOME FROM HERE</button>
+            >🏠 PLAN FROM THIS STOP</button>
           </div>
         )}
       </div>
