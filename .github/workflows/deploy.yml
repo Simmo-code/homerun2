@@ -47,6 +47,12 @@ jobs:
                   if d<3000 and r['StopType']=='BCT': print(r['CommonName'],r['ATCOCode'],round(d),r['Status'])
               except (ValueError,TypeError): pass
           PY
+      - name: Prepare local amenities database
+        continue-on-error: true
+        run: |
+          python3 -m pip install osmium
+          curl --fail --location --retry 2 --max-time 900 'https://download.geofabrik.de/europe/great-britain-latest.osm.pbf' -o /tmp/gb.osm.pbf
+          python3 scripts/build_amenities.py /tmp/gb.osm.pbf
       - run: npm run build
       - name: Diagnose Carnoustie transport lookup
         run: node scripts/test_naptan.mjs dist
