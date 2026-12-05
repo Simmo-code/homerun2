@@ -43,6 +43,11 @@ export default function TopBar({ from, scanState, onShare, onReset, onRetry, map
   const [nearbyError,setNearbyError]=useState('')
   const [showFacilities,setShowFacilities]=useState(false)
   const [filter,setFilter]=useState('all')
+  const [toolbarOpen,setToolbarOpen]=useState(false)
+  const [panelOpen,setPanelOpen]=useState(false)
+  const [searchRadius,setSearchRadius]=useState(1500)
+  const cacheRef=useRef(new Map())
+  const abortRef=useRef(null)
   const nearbyMarkersRef=useRef([])
   const requestRef=useRef(0)
   const categories={
@@ -55,46 +60,72 @@ export default function TopBar({ from, scanState, onShare, onReset, onRetry, map
     nearbyMarkersRef.current.forEach(m=>m.remove())
     nearbyMarkersRef.current=[]
   },[])
-  const findNearbyPlaces=useCallback(async()=>{
+  const findNearbyPlaces=useCallback(async(category='all',force=false)=>{
     if(!from)return
     const request=++requestRef.current
-    setNearbyLoading(true)
-    setNearbyError('')
-    setNearbyPlaces(null)
-    const selectors=['["amenity"~"^(pub|bar|cafe|restaurant|fast_food|toilets|drinking_water|atm|pharmacy|internet_cafe)$"]','["shop"~"^(convenience|supermarket|general|bakery|chemist)$"]','["tourism"~"^(hotel|guest_house|hostel|motel)$"]']
-    const query='[out:json][timeout:18];('+selectors.map(t=>'nwr'+t+'(around:5000,'+from.lat+','+from.lon+')').join(';')+';);out body center;'
+    abortRef.current?.abort()
+    const controller=new AbortController()
+    abortRef.current=controller
+    const key=from.lat+','+from.lon+':'+category
+    if(!force&&cacheRef.current.has(key)){
+      const cached=cacheRef.current.get(key)
+      setNearbyPlaces(cached.places);setSearchRadius(cached.radius);setNearbyError('');setNearbyLoading(false);return
+    }
+    setNearbyLoading(true);setNearbyError('');setNearbyPlaces(null);setSearchRadius(1500)
+    const tags={
+      food:['["amenity"~"^(pub|bar|cafe|restaurant|fast_food)$"]'],
+      shops:['["shop"~"^(convenience|supermarket|general|bakery|chemist)$"]'],
+      facilities:['["amenity"~"^(toilets|drinking_water|atm|pharmacy|internet_cafe)$"]'],
+      stay:['["tourism"~"^(hotel|guest_house|hostel|motel)$"]']
+    }
+    const selectors=category==='all'?Object.values(tags).flat():tags[category]
     try{
-      let data=null
-      for(const mirror of OVERPASS_MIRRORS){
-        try{
-          const res=await fetch(mirror,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(query),signal:AbortSignal.timeout(22000)})
+      let places=[],radius=1500
+      for(const distance of [1500,5000]){
+        radius=distance
+        if(request!==requestRef.current)return
+        setSearchRadius(distance)
+        const delta=distance/111000,dx=delta/Math.max(0.1,Math.cos(from.lat*Math.PI/180))
+        const bbox=[from.lat-delta,from.lon-dx,from.lat+delta,from.lon+dx].join(',')
+        const query='[out:json][timeout:10];('+selectors.map(t=>'nwr'+t+'('+bbox+')').join(';')+';);out tags center;'
+        const attempts=OVERPASS_MIRRORS.map(async mirror=>{
+          const res=await fetch(mirror+'?data='+encodeURIComponent(query),{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(13000)])})
           if(!res.ok)throw Error('HTTP '+res.status)
-          const result=await res.json()
-          if(!Array.isArray(result.elements)||result.remark)throw Error('Incomplete response')
-          data=result
-          if(result.elements.length)break
-        }catch(e){console.warn('Amenities provider failed',e.message)}
+          const data=await res.json()
+          if(!Array.isArray(data.elements)||data.remark)throw Error('Incomplete facilities response')
+          return data
+        })
+        let data
+        try{data=await Promise.any(attempts.map(p=>p.then(d=>{if(!d.elements.length)throw Error('Empty');return d})))}
+        catch{const settled=await Promise.allSettled(attempts);data=settled.find(s=>s.status==='fulfilled')?.value;if(!data)throw Error('Facilities servers unavailable. Tap retry or open Google Maps.')}
+        if(controller.signal.aborted)return
+        places=data.elements.map(el=>{
+          const t=el.tags||{},lat=el.lat??el.center?.lat,lon=el.lon??el.center?.lon
+          if(!Number.isFinite(lat)||!Number.isFinite(lon))return null
+          const type=t.amenity||t.shop||t.tourism||'facility'
+          const category=t.tourism?'stay':t.shop?'shops':/^(pub|bar|cafe|restaurant|fast_food)$/.test(type)?'food':'facilities'
+          return {id:el.type+':'+el.id,lat,lon,dist:haversineDist(from.lat,from.lon,lat,lon),name:t.name||t.brand||type.replaceAll('_',' '),category,type,hours:t.opening_hours||null}
+        }).filter(p=>p&&p.dist<=distance).sort((a,b)=>a.dist-b.dist)
+        if(places.length)break
       }
-      if(!data)throw Error('Facilities data unavailable. Retry when connected.')
-      const places=data.elements.map(el=>{
-        const t=el.tags||{},lat=el.lat??el.center?.lat,lon=el.lon??el.center?.lon
-        if(!Number.isFinite(lat)||!Number.isFinite(lon))return null
-        const type=t.amenity||t.shop||t.tourism||'facility'
-        const category=t.tourism?'stay':t.shop?'shops':/^(pub|bar|cafe|restaurant|fast_food)$/.test(type)?'food':'facilities'
-        return {id:el.type+':'+el.id,lat,lon,dist:haversineDist(from.lat,from.lon,lat,lon),name:t.name||t.brand||type.replaceAll('_',' '),category,type,hours:t.opening_hours||null}
-      }).filter(Boolean).sort((a,b)=>a.dist-b.dist)
       const unique=[]
       for(const p of places){if(!unique.some(q=>q.name===p.name&&q.category===p.category&&haversineDist(p.lat,p.lon,q.lat,q.lon)<35))unique.push(p)}
-      const limited=Object.keys(categories).flatMap(k=>unique.filter(p=>p.category===k).slice(0,12)).sort((a,b)=>a.dist-b.dist)
-      if(request===requestRef.current)setNearbyPlaces(limited)
-    }catch(e){if(request===requestRef.current)setNearbyError(e.message)}
-    finally{if(request===requestRef.current)setNearbyLoading(false)}
+      const limited=Object.keys(tags).flatMap(k=>unique.filter(p=>p.category===k).slice(0,12)).sort((a,b)=>a.dist-b.dist)
+      if(request===requestRef.current){cacheRef.current.set(key,{places:limited,radius});setNearbyPlaces(limited)}
+    }catch(e){if(request===requestRef.current&&!controller.signal.aborted)setNearbyError(e.message)}
+    finally{controller.abort();if(request===requestRef.current)setNearbyLoading(false)}
   },[from])
+  const chooseCategory=(key)=>{
+    setFilter(key);setShowFacilities(true);setPanelOpen(true);setOpen(false);findNearbyPlaces(key)
+  }
+  const hideFacilities=()=>{
+    requestRef.current++;abortRef.current?.abort();setNearbyLoading(false);setShowFacilities(false);setPanelOpen(false);setToolbarOpen(false)
+  }
   useEffect(()=>{
-    requestRef.current++
+    requestRef.current++;abortRef.current?.abort();cacheRef.current.clear()
     clearNearbyMarkers()
-    setNearbyPlaces(null);setNearbyError('');setNearbyLoading(false);setShowFacilities(false)
-    return ()=>{requestRef.current++;clearNearbyMarkers()}
+    setNearbyPlaces(null);setNearbyError('');setNearbyLoading(false);setShowFacilities(false);setPanelOpen(false);setToolbarOpen(false)
+    return ()=>{requestRef.current++;abortRef.current?.abort();clearNearbyMarkers()}
   },[from?.lat,from?.lon,clearNearbyMarkers])
   const visiblePlaces=(nearbyPlaces||[]).filter(p=>filter==='all'||p.category===filter)
   useEffect(()=>{
@@ -203,20 +234,24 @@ export default function TopBar({ from, scanState, onShare, onReset, onRetry, map
         </div>
       </div>
 
-      {from && <div style={{position:'fixed',top:58,left:10,right:10,zIndex:890,display:'flex',gap:5,flexWrap:'wrap'}}>
-        <button onClick={()=>{setShowFacilities(false);setOpen(false)}} style={{padding:'8px 10px',borderRadius:9,border:'1px solid #526379',background:!showFacilities?'#087b91':'#142333',color:'white',fontSize:13}}>🚆 Transport</button>
-        {Object.entries(categories).map(([key,cfg])=><button key={key} onClick={()=>{setFilter(key);setShowFacilities(true);setOpen(false);if(!nearbyPlaces&&!nearbyLoading)findNearbyPlaces()}} style={{padding:'8px 9px',borderRadius:9,border:'1px solid '+cfg.color,background:showFacilities&&filter===key?'#34465a':'#142333',color:'white',fontSize:13}}>{cfg.icon} {cfg.label}</button>)}
+      {from&&!open&&<div style={{position:'fixed',top:58,left:10,right:10,zIndex:890,display:'flex',gap:5,flexWrap:'wrap'}}>
+        <button aria-expanded={toolbarOpen} onClick={()=>{if(toolbarOpen){setToolbarOpen(false);setPanelOpen(false)}else setToolbarOpen(true)}} style={{padding:'9px 12px',borderRadius:9,border:'1px solid #526379',background:'#142333',color:'white',fontSize:14}}>📍 Nearby {toolbarOpen?'▴':'▾'}</button>
+        {!toolbarOpen&&showFacilities&&<button onClick={()=>setPanelOpen(p=>!p)} style={{padding:'9px 12px',borderRadius:9,background:'#142333',color:'white',border:'1px solid #526379'}}>{panelOpen?'Hide':'Show'} results</button>}
+        {toolbarOpen&&<><button onClick={hideFacilities} style={{padding:'8px 10px',borderRadius:9,border:'1px solid #526379',background:!showFacilities?'#087b91':'#142333',color:'white',fontSize:13}}>🚆 Transport</button>
+        {Object.entries(categories).map(([key,cfg])=><button key={key} onClick={()=>{chooseCategory(key);setToolbarOpen(false)}} style={{padding:'8px 9px',borderRadius:9,border:'1px solid '+cfg.color,background:showFacilities&&filter===key?'#34465a':'#142333',color:'white',fontSize:13}}>{cfg.icon} {cfg.label}</button>)}</>}
       </div>}
-      {from&&showFacilities&&!open&&<section style={{position:'fixed',top:145,left:10,right:10,maxWidth:440,maxHeight:'40dvh',overflowY:'auto',zIndex:889,background:'#101b2a',border:'1px solid #526379',borderRadius:12,padding:12,color:'white',boxShadow:'0 4px 16px #0008'}}>
-        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8,marginBottom:8}}>
-          <strong style={{fontSize:16}}>Nearby facilities</strong>
-          <button onClick={()=>setFilter('all')} style={{padding:6}}>All</button>
-          <button onClick={findNearbyPlaces} disabled={nearbyLoading} style={{padding:6}}>↻ Retry</button>
-          <button aria-label="Close facilities" onClick={()=>setShowFacilities(false)} style={{padding:6}}>✕</button>
+      {from&&showFacilities&&panelOpen&&!open&&<section style={{position:'fixed',top:toolbarOpen?184:108,left:10,right:10,maxWidth:440,maxHeight:'36dvh',overflowY:'auto',zIndex:889,background:'#101b2a',border:'1px solid #526379',borderRadius:12,padding:12,color:'white',boxShadow:'0 4px 16px #0008'}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:6,marginBottom:8}}>
+          <strong style={{fontSize:16}}>{filter==='all'?'Nearby facilities':categories[filter]?.label}</strong>
+          <button onClick={()=>chooseCategory('all')} style={{padding:7,background:'#203044',color:'white',border:'1px solid #526379',borderRadius:6}}>All</button>
+          <button onClick={()=>findNearbyPlaces(filter,true)} disabled={nearbyLoading} style={{padding:7,background:'#203044',color:'white',border:'1px solid #526379',borderRadius:6}}>↻</button>
+          <button aria-label="Hide results, keep map markers" onClick={()=>setPanelOpen(false)} style={{padding:7,background:'#203044',color:'white',border:'1px solid #526379',borderRadius:6}}>▾</button>
+          <button aria-label="Close facilities and remove markers" onClick={hideFacilities} style={{padding:7,background:'#203044',color:'white',border:'1px solid #526379',borderRadius:6}}>✕</button>
         </div>
-        {nearbyLoading?<p>Searching within 5 km…</p>:nearbyError?<p role="alert">{nearbyError}</p>:visiblePlaces.length===0?<p>No mapped facilities found in this category.</p>:visiblePlaces.map(p=><button key={p.id} onClick={()=>{mapRef?.current?.flyTo([p.lat,p.lon],16);nearbyMarkersRef.current.find(m=>m.getLatLng().lat===p.lat&&m.getLatLng().lng===p.lon)?.openPopup()}} style={{display:'flex',width:'100%',gap:10,background:'transparent',border:'none',borderBottom:'1px solid #34465a',padding:'10px 0',color:'white',textAlign:'left',cursor:'pointer'}}>
+        {nearbyLoading?<p>Searching within {searchRadius/1000} km…</p>:nearbyError?<p role="alert">{nearbyError}</p>:visiblePlaces.length===0?<p>No mapped facilities found within {searchRadius/1000} km.</p>:visiblePlaces.map(p=><button key={p.id} onClick={()=>{mapRef?.current?.flyTo([p.lat,p.lon],16);nearbyMarkersRef.current.find(m=>m.getLatLng().lat===p.lat&&m.getLatLng().lng===p.lon)?.openPopup();setPanelOpen(false)}} style={{display:'flex',width:'100%',gap:10,background:'transparent',border:'none',borderBottom:'1px solid #34465a',padding:'10px 0',color:'white',textAlign:'left',cursor:'pointer'}}>
           <span style={{fontSize:20}}>{categories[p.category].icon}</span><span style={{flex:1}}><strong style={{fontSize:15}}>{p.name}</strong><br/><span style={{fontSize:12,color:'#bac6d6'}}>{p.hours?'Listed hours: '+p.hours:'Hours unavailable'}</span></span><span style={{fontSize:13,textAlign:'right'}}>{fmtNearbyDist(p.dist)}<br/>~{fmtWalkMins(p.dist)}</span>
         </button>)}
+        <a style={{display:'block',padding:'10px 0',color:'#67e8f9'}} target="_blank" rel="noopener noreferrer" href={'https://www.google.com/maps/search/'+encodeURIComponent(({food:'pubs cafes restaurants',shops:'supermarkets',facilities:'public toilets',stay:'hotels',all:'nearby amenities'})[filter]||'nearby amenities')+'/@'+from.lat+','+from.lon+',15z'}>Search this area in Google Maps ↗</a>
         <div style={{fontSize:11,color:'#bac6d6',marginTop:8}}>Distances are straight-line; walking times are estimates. Opening hours are mapped information, not live. © OpenStreetMap contributors</div>
       </section>}
 
@@ -287,7 +322,7 @@ export default function TopBar({ from, scanState, onShare, onReset, onRetry, map
             {/* Menu items */}
             {[
               from && scanState === 'done' && { icon: '📡', label: 'Rescan Transport', action: () => { onRetry?.(); setOpen(false) } },
-              from && { icon: '🍺', label: 'Nearby facilities', action: () => { setShowFacilities(true); setOpen(false); if(!nearbyPlaces&&!nearbyLoading)findNearbyPlaces() }},
+              from && { icon: '🍺', label: 'Nearby facilities', action: () => {setToolbarOpen(true);chooseCategory('all')}},
               from && { icon: '📍', label: 'Centre on Me', action: () => {
                 const map = mapRef?.current
                 if (map && from) map.flyTo([from.lat, from.lon], 15, { duration: 0.8 })
@@ -307,7 +342,7 @@ export default function TopBar({ from, scanState, onShare, onReset, onRetry, map
                 }
                 setOpen(false)
               }, color: '#ef4444' },
-              from && { icon: '🔄', label: 'Reset & Start Over', action: () => { requestRef.current++; clearNearbyMarkers(); setNearbyPlaces(null); setShowFacilities(false); onReset?.(); setOpen(false) }, color: '#6b7280' },
+              from && { icon: '🔄', label: 'Reset & Start Over', action: () => { hideFacilities(); clearNearbyMarkers(); setNearbyPlaces(null); onReset?.(); setOpen(false) }, color: '#6b7280' },
             ].filter(Boolean).map((item, i) => (
               <button
                 key={i}
