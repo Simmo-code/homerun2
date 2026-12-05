@@ -95,6 +95,11 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
       return `${s.icon} ${name}`
     }).join(' → ') || 'Walk'
 
+  const firstTransit=journey.legs?.find(l=>/RAIL|TRAIN|LONG_DISTANCE|BUS|SUBWAY|TRAM/.test(l.mode||''))
+  const firstTransitTime=toEpoch(firstTransit?.startTime)
+  const firstWalk=journey.legs?.[0]?.mode==='WALK'?journey.legs[0].distance||0:0
+  const accessMins=Math.ceil(firstWalk/80)+5
+  const tight=firstTransitTime!=null && firstTransitTime-Date.now()<accessMins*60000
   const urgency = depart ? Math.round((toEpoch(depart) - Date.now()) / 60000) : null
 
   return (
@@ -144,6 +149,7 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
           </div>
         </div>
 
+        {tight&&<div style={{padding:8,marginBottom:8,borderRadius:6,color:'#fbbf24',background:'#fbbf2415',fontSize:13}}>Tight departure — check walking time and boarding requirements before travelling.</div>}
         {/* Journey summary pills */}
         <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px', lineHeight: 1.5 }}>
           {summary}
