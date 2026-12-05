@@ -328,6 +328,19 @@ export default function BottomPanel({
   const SNAPS = [SNAP_PEEK, SNAP_HALF, SNAP_FULL]
 
   const [panelH, setPanelH] = useState(SNAP_HALF)
+  const resultsScrollRef = useRef(null)
+  const startRouteSearch = () => {
+    setTab('HOME ROUTES')
+    setPanelH(Math.round(window.innerHeight * 0.85))
+    if (resultsScrollRef.current) resultsScrollRef.current.scrollTop = 0
+    onComputeHome()
+  }
+  useEffect(() => {
+    if (!homeRoutesLoading) return
+    setTab('HOME ROUTES')
+    setPanelH(Math.round(window.innerHeight * 0.85))
+    if (resultsScrollRef.current) resultsScrollRef.current.scrollTop = 0
+  }, [homeRoutesLoading])
   const startY = useRef(0)
   const startH = useRef(0)
   const isDrag = useRef(false)
@@ -392,7 +405,7 @@ export default function BottomPanel({
         />
         {to && (
           <button
-            onClick={onComputeHome}
+            onClick={startRouteSearch}
             disabled={!from || homeRoutesLoading}
             style={{
               height: '40px', padding: '0 14px', borderRadius: '8px', border: 'none',
@@ -457,7 +470,7 @@ export default function BottomPanel({
       </div>
 
       {/* Scrollable content */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '8px 12px 16px' }}>
+      <div ref={resultsScrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 12px 16px' }}>
 
         {/* ── NEARBY TAB ── */}
         {tab === 'NEARBY' && (
@@ -568,6 +581,7 @@ export default function BottomPanel({
         {/* ── HOME ROUTES TAB ── */}
         {tab === 'HOME ROUTES' && (
           <div>
+            <div role="status" style={{padding:'8px 0 12px',fontSize:16,fontWeight:700,color:'var(--text-primary)'}}>{homeRoutesLoading?'Searching for your routes home…':homeRoutes.length?homeRoutes.filter(r=>!r.unavailable).length+' routes found': 'Your routes home'}</div>
             {from&&to&&<button onClick={()=>onGetMeHome(null)} style={{width:'100%',padding:12,marginBottom:10,borderRadius:8,background:'#087b91',color:'white',fontSize:15,fontWeight:700,border:0}}>🚆 More journeys / travel via a station</button>}
             {!to && (
               <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: '11px', lineHeight: 2 }}>
