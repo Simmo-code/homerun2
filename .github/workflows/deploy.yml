@@ -25,6 +25,11 @@ jobs:
         with:
           node-version: 20
       - run: npm install
+      - name: Test railway station-specific routing
+        run: node scripts/test_station_journeys.mjs
+      - name: Diagnose live Carnoustie to Portchester journey
+        continue-on-error: true
+        run: node scripts/test_station_journeys.mjs --live
       - name: Prepare NaPTAN transport locations
         run: |
           curl --fail --location --retry 3 --max-time 180 'https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=csv' -o /tmp/naptan.csv
