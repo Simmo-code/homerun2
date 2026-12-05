@@ -1,5 +1,6 @@
 // TopBar v4 — collapsible top-left corner menu with map layers
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
+import L from 'leaflet'
 
 const TILE_LAYERS = {
   street:    { name: 'Street',    emoji: '🗺️', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' },
@@ -9,7 +10,6 @@ const TILE_LAYERS = {
 
 const OVERPASS_MIRRORS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.osm.ch/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
 ]
 
@@ -38,135 +38,81 @@ function fmtWalkMins(m) {
 export default function TopBar({ from, scanState, onShare, onReset, onRetry, mapRef }) {
   const [open,        setOpen]        = useState(false)
   const [activeLayer, setActiveLayer] = useState('street')
-  const [nearbyPlaces, setNearbyPlaces] = useState(null) // { pubs: [], shops: [] }
-  const [nearbyLoading, setNearbyLoading] = useState(false)
-  const nearbyMarkersRef = useRef([])
-
-  const clearNearbyMarkers = useCallback(() => {
-    const map = mapRef?.current
-    if (!map) return
-    nearbyMarkersRef.current.forEach(m => { try { map.removeLayer(m) } catch {} })
-    nearbyMarkersRef.current = []
-  }, [mapRef])
-
-  const findNearbyPlaces = useCallback(async () => {
-    if (!from) return
+  const [nearbyPlaces,setNearbyPlaces]=useState(null)
+  const [nearbyLoading,setNearbyLoading]=useState(false)
+  const [nearbyError,setNearbyError]=useState('')
+  const [showFacilities,setShowFacilities]=useState(false)
+  const [filter,setFilter]=useState('all')
+  const nearbyMarkersRef=useRef([])
+  const requestRef=useRef(0)
+  const categories={
+    food:{label:'Food & drink',icon:'🍺',color:'#f59e0b'},
+    shops:{label:'Shops',icon:'🛒',color:'#22c55e'},
+    facilities:{label:'Facilities',icon:'🚻',color:'#a78bfa'},
+    stay:{label:'Accommodation',icon:'🏨',color:'#60a5fa'}
+  }
+  const clearNearbyMarkers=useCallback(()=>{
+    nearbyMarkersRef.current.forEach(m=>m.remove())
+    nearbyMarkersRef.current=[]
+  },[])
+  const findNearbyPlaces=useCallback(async()=>{
+    if(!from)return
+    const request=++requestRef.current
     setNearbyLoading(true)
+    setNearbyError('')
+    setNearbyPlaces(null)
+    const selectors=['["amenity"~"^(pub|bar|cafe|restaurant|fast_food|toilets|drinking_water|atm|pharmacy|internet_cafe)$"]','["shop"~"^(convenience|supermarket|general|bakery|chemist)$"]','["tourism"~"^(hotel|guest_house|hostel|motel)$"]']
+    const query='[out:json][timeout:18];('+selectors.map(t=>'nwr'+t+'(around:5000,'+from.lat+','+from.lon+')').join(';')+';);out body center;'
+    try{
+      let data=null
+      for(const mirror of OVERPASS_MIRRORS){
+        try{
+          const res=await fetch(mirror,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(query),signal:AbortSignal.timeout(22000)})
+          if(!res.ok)throw Error('HTTP '+res.status)
+          const result=await res.json()
+          if(!Array.isArray(result.elements)||result.remark)throw Error('Incomplete response')
+          data=result
+          if(result.elements.length)break
+        }catch(e){console.warn('Amenities provider failed',e.message)}
+      }
+      if(!data)throw Error('Facilities data unavailable. Retry when connected.')
+      const places=data.elements.map(el=>{
+        const t=el.tags||{},lat=el.lat??el.center?.lat,lon=el.lon??el.center?.lon
+        if(!Number.isFinite(lat)||!Number.isFinite(lon))return null
+        const type=t.amenity||t.shop||t.tourism||'facility'
+        const category=t.tourism?'stay':t.shop?'shops':/^(pub|bar|cafe|restaurant|fast_food)$/.test(type)?'food':'facilities'
+        return {id:el.type+':'+el.id,lat,lon,dist:haversineDist(from.lat,from.lon,lat,lon),name:t.name||t.brand||type.replaceAll('_',' '),category,type,hours:t.opening_hours||null}
+      }).filter(Boolean).sort((a,b)=>a.dist-b.dist)
+      const unique=[]
+      for(const p of places){if(!unique.some(q=>q.name===p.name&&q.category===p.category&&haversineDist(p.lat,p.lon,q.lat,q.lon)<35))unique.push(p)}
+      const limited=Object.keys(categories).flatMap(k=>unique.filter(p=>p.category===k).slice(0,12)).sort((a,b)=>a.dist-b.dist)
+      if(request===requestRef.current)setNearbyPlaces(limited)
+    }catch(e){if(request===requestRef.current)setNearbyError(e.message)}
+    finally{if(request===requestRef.current)setNearbyLoading(false)}
+  },[from])
+  useEffect(()=>{
+    requestRef.current++
     clearNearbyMarkers()
-
-    const query = `
-[out:json][timeout:15];
-(
-  node["amenity"="pub"](around:5000,${from.lat},${from.lon});
-  node["amenity"="bar"](around:5000,${from.lat},${from.lon});
-  node["shop"="convenience"](around:5000,${from.lat},${from.lon});
-  node["shop"="supermarket"](around:5000,${from.lat},${from.lon});
-  node["shop"="general"](around:5000,${from.lat},${from.lon});
-);
-out body;`
-
-    try {
-      let data = null
-      for (const mirror of OVERPASS_MIRRORS) {
-        try {
-          const res = await fetch(mirror, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'data=' + encodeURIComponent(query),
-            signal: AbortSignal.timeout(12000),
-          })
-          if (!res.ok) throw new Error('HTTP ' + res.status)
-          data = await res.json()
-          if (data.elements?.length > 0) break
-        } catch { continue }
-      }
-
-      if (!data?.elements?.length) {
-        setNearbyPlaces({ pubs: [], shops: [] })
-        setNearbyLoading(false)
-        return
-      }
-
-      const pubs = []
-      const shops = []
-
-      data.elements.forEach(el => {
-        if (!el.lat || !el.lon || !el.tags) return
-        const dist = haversineDist(from.lat, from.lon, el.lat, el.lon)
-        const item = {
-          id: el.id, lat: el.lat, lon: el.lon, dist,
-          name: el.tags.name || (el.tags.amenity === 'pub' ? 'Pub' : el.tags.amenity === 'bar' ? 'Bar' : 'Shop'),
-          type: el.tags.amenity || el.tags.shop,
-          phone: el.tags.phone || el.tags['contact:phone'] || null,
-          hours: el.tags.opening_hours || null,
-        }
-        if (el.tags.amenity === 'pub' || el.tags.amenity === 'bar') pubs.push(item)
-        else shops.push(item)
-      })
-
-      pubs.sort((a, b) => a.dist - b.dist)
-      shops.sort((a, b) => a.dist - b.dist)
-      const topPubs = pubs.slice(0, 3)
-      const topShops = shops.slice(0, 3)
-
-      setNearbyPlaces({ pubs: topPubs, shops: topShops })
-
-      // Drop markers on map
-      const map = mapRef?.current
-      const L = window.L
-      if (map && L) {
-        const allPlaces = [...topPubs, ...topShops]
-        allPlaces.forEach(place => {
-          const isPub = place.type === 'pub' || place.type === 'bar'
-          const emoji = isPub ? '🍺' : '🛒'
-          const color = isPub ? '#f59e0b' : '#22c55e'
-          const icon = L.divIcon({
-            className: '',
-            html: `<div style="
-              width:30px;height:30px;border-radius:8px;
-              background:${color}22;border:2px solid ${color}88;
-              display:flex;align-items:center;justify-content:center;
-              font-size:16px;box-shadow:0 2px 8px rgba(0,0,0,0.4);
-            ">${emoji}</div>`,
-            iconSize: [30, 30], iconAnchor: [15, 15],
-          })
-          const marker = L.marker([place.lat, place.lon], { icon, zIndexOffset: 700 })
-            .bindPopup(`
-              <div style="font-family:'JetBrains Mono',monospace;font-size:12px;min-width:150px;padding:4px 0">
-                <div style="font-weight:800;font-size:14px;margin-bottom:4px">${emoji} ${place.name}</div>
-                <div style="color:#888;font-size:11px;margin-bottom:2px">
-                  ${fmtNearbyDist(place.dist)} · 🚶 ${fmtWalkMins(place.dist)}
-                </div>
-                ${place.hours ? `<div style="color:#aaa;font-size:10px;margin-bottom:2px">🕐 ${place.hours}</div>` : ''}
-                ${place.phone ? `<div style="margin-top:4px"><a href="tel:${place.phone}" style="color:#00e5ff;font-size:11px">📞 ${place.phone}</a></div>` : ''}
-                <div style="margin-top:4px">
-                  <a href="https://www.google.com/maps/dir/${from.lat},${from.lon}/${place.lat},${place.lon}" 
-                     target="_blank" style="color:#4ade80;font-size:10px;text-decoration:none">
-                    🚶 Walking directions →
-                  </a>
-                </div>
-              </div>
-            `)
-            .addTo(map)
-          nearbyMarkersRef.current.push(marker)
-        })
-
-        // Fit map to show all places
-        if (allPlaces.length > 0) {
-          const bounds = L.latLngBounds([
-            [from.lat, from.lon],
-            ...allPlaces.map(p => [p.lat, p.lon])
-          ])
-          map.flyToBounds(bounds, { padding: [60, 60], duration: 1, maxZoom: 15 })
-        }
-      }
-    } catch (err) {
-      console.warn('Nearby places search failed:', err.message)
-      setNearbyPlaces({ pubs: [], shops: [] })
-    }
-
-    setNearbyLoading(false)
-  }, [from, mapRef, clearNearbyMarkers])
+    setNearbyPlaces(null);setNearbyError('');setNearbyLoading(false);setShowFacilities(false)
+    return ()=>{requestRef.current++;clearNearbyMarkers()}
+  },[from?.lat,from?.lon,clearNearbyMarkers])
+  const visiblePlaces=(nearbyPlaces||[]).filter(p=>filter==='all'||p.category===filter)
+  useEffect(()=>{
+    clearNearbyMarkers()
+    const map=mapRef?.current
+    if(!map||!showFacilities||!from)return
+    visiblePlaces.forEach(p=>{
+      const cfg=categories[p.category]
+      const icon=L.divIcon({className:'',html:'<div style="width:32px;height:32px;border-radius:9px;background:#142333;border:2px solid '+cfg.color+';display:grid;place-items:center;font-size:18px">'+cfg.icon+'</div>',iconSize:[32,32],iconAnchor:[16,16]})
+      const popup=document.createElement('div')
+      const title=document.createElement('strong');title.textContent=p.name;popup.append(title)
+      const info=document.createElement('div');info.textContent=fmtNearbyDist(p.dist)+' straight-line · approx '+fmtWalkMins(p.dist)+' walk';popup.append(info)
+      const hours=document.createElement('div');hours.textContent=p.hours?'Listed hours: '+p.hours:'Opening hours unavailable';popup.append(hours)
+      const link=document.createElement('a');link.textContent='Walking directions';link.href='https://www.google.com/maps/dir/?api=1&origin='+from.lat+','+from.lon+'&destination='+p.lat+','+p.lon+'&travelmode=walking';link.target='_blank';link.rel='noopener noreferrer';popup.append(link)
+      nearbyMarkersRef.current.push(L.marker([p.lat,p.lon],{icon,zIndexOffset:350}).bindPopup(popup).addTo(map))
+    })
+    return clearNearbyMarkers
+  },[nearbyPlaces,filter,showFacilities,from,mapRef,clearNearbyMarkers])
 
   const isLive     = scanState === 'done' && from
   const isScanning = scanState === 'scanning'
@@ -175,8 +121,6 @@ out body;`
     const map = mapRef?.current
     if (!map) return
     map.eachLayer(l => { if (l._url) map.removeLayer(l) })
-    const L = window.L
-    if (!L) return
     L.tileLayer(TILE_LAYERS[key].url, {
       attribution: key === 'satellite' ? 'Tiles © Esri' : key === 'topo' ? '© OpenStreetMap contributors, © OpenTopoMap (CC-BY-SA)' : '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
       maxZoom: 19,
@@ -259,6 +203,23 @@ out body;`
         </div>
       </div>
 
+      {from && <div style={{position:'fixed',top:58,left:10,right:10,zIndex:890,display:'flex',gap:5,flexWrap:'wrap'}}>
+        <button onClick={()=>{setShowFacilities(false);setOpen(false)}} style={{padding:'8px 10px',borderRadius:9,border:'1px solid #526379',background:!showFacilities?'#087b91':'#142333',color:'white',fontSize:13}}>🚆 Transport</button>
+        {Object.entries(categories).map(([key,cfg])=><button key={key} onClick={()=>{setFilter(key);setShowFacilities(true);setOpen(false);if(!nearbyPlaces&&!nearbyLoading)findNearbyPlaces()}} style={{padding:'8px 9px',borderRadius:9,border:'1px solid '+cfg.color,background:showFacilities&&filter===key?'#34465a':'#142333',color:'white',fontSize:13}}>{cfg.icon} {cfg.label}</button>)}
+      </div>}
+      {from&&showFacilities&&!open&&<section style={{position:'fixed',top:145,left:10,right:10,maxWidth:440,maxHeight:'40dvh',overflowY:'auto',zIndex:889,background:'#101b2a',border:'1px solid #526379',borderRadius:12,padding:12,color:'white',boxShadow:'0 4px 16px #0008'}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8,marginBottom:8}}>
+          <strong style={{fontSize:16}}>Nearby facilities</strong>
+          <button onClick={()=>setFilter('all')} style={{padding:6}}>All</button>
+          <button onClick={findNearbyPlaces} disabled={nearbyLoading} style={{padding:6}}>↻ Retry</button>
+          <button aria-label="Close facilities" onClick={()=>setShowFacilities(false)} style={{padding:6}}>✕</button>
+        </div>
+        {nearbyLoading?<p>Searching within 5 km…</p>:nearbyError?<p role="alert">{nearbyError}</p>:visiblePlaces.length===0?<p>No mapped facilities found in this category.</p>:visiblePlaces.map(p=><button key={p.id} onClick={()=>{mapRef?.current?.flyTo([p.lat,p.lon],16);nearbyMarkersRef.current.find(m=>m.getLatLng().lat===p.lat&&m.getLatLng().lng===p.lon)?.openPopup()}} style={{display:'flex',width:'100%',gap:10,background:'transparent',border:'none',borderBottom:'1px solid #34465a',padding:'10px 0',color:'white',textAlign:'left',cursor:'pointer'}}>
+          <span style={{fontSize:20}}>{categories[p.category].icon}</span><span style={{flex:1}}><strong style={{fontSize:15}}>{p.name}</strong><br/><span style={{fontSize:12,color:'#bac6d6'}}>{p.hours?'Listed hours: '+p.hours:'Hours unavailable'}</span></span><span style={{fontSize:13,textAlign:'right'}}>{fmtNearbyDist(p.dist)}<br/>~{fmtWalkMins(p.dist)}</span>
+        </button>)}
+        <div style={{fontSize:11,color:'#bac6d6',marginTop:8}}>Distances are straight-line; walking times are estimates. Opening hours are mapped information, not live. © OpenStreetMap contributors</div>
+      </section>}
+
       {/* Dropdown menu */}
       {open && (
         <>
@@ -326,9 +287,7 @@ out body;`
             {/* Menu items */}
             {[
               from && scanState === 'done' && { icon: '📡', label: 'Rescan Transport', action: () => { onRetry?.(); setOpen(false) } },
-              from && { icon: '🍺', label: nearbyLoading ? 'Searching…' : 'Find Pubs & Shops', action: () => {
-                if (!nearbyLoading) findNearbyPlaces()
-              }},
+              from && { icon: '🍺', label: 'Nearby facilities', action: () => { setShowFacilities(true); setOpen(false); if(!nearbyPlaces&&!nearbyLoading)findNearbyPlaces() }},
               from && { icon: '📍', label: 'Centre on Me', action: () => {
                 const map = mapRef?.current
                 if (map && from) map.flyTo([from.lat, from.lon], 15, { duration: 0.8 })
@@ -348,7 +307,7 @@ out body;`
                 }
                 setOpen(false)
               }, color: '#ef4444' },
-              from && { icon: '🔄', label: 'Reset & Start Over', action: () => { clearNearbyMarkers(); setNearbyPlaces(null); onReset?.(); setOpen(false) }, color: '#6b7280' },
+              from && { icon: '🔄', label: 'Reset & Start Over', action: () => { requestRef.current++; clearNearbyMarkers(); setNearbyPlaces(null); setShowFacilities(false); onReset?.(); setOpen(false) }, color: '#6b7280' },
             ].filter(Boolean).map((item, i) => (
               <button
                 key={i}
@@ -370,76 +329,6 @@ out body;`
                 {item.label}
               </button>
             ))}
-
-            {/* Nearby places results */}
-            {nearbyPlaces && (
-              <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border-subtle)' }}>
-                {nearbyPlaces.pubs.length === 0 && nearbyPlaces.shops.length === 0 ? (
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text-muted)', textAlign: 'center', padding: '8px 0' }}>
-                    No pubs or shops found within 5km
-                  </div>
-                ) : (
-                  <>
-                    {nearbyPlaces.pubs.length > 0 && (
-                      <div style={{ marginBottom: nearbyPlaces.shops.length > 0 ? '10px' : '0' }}>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '9px', color: '#f59e0b', letterSpacing: '2px', marginBottom: '6px' }}>
-                          🍺 NEAREST PUBS
-                        </div>
-                        {nearbyPlaces.pubs.map((p, i) => (
-                          <button key={i} onClick={() => {
-                            const map = mapRef?.current
-                            if (map) map.flyTo([p.lat, p.lon], 16, { duration: 0.8 })
-                            setOpen(false)
-                          }} style={{
-                            width: '100%', display: 'flex', alignItems: 'center', gap: '8px',
-                            padding: '6px 0', background: 'none', border: 'none', cursor: 'pointer',
-                            borderBottom: i < nearbyPlaces.pubs.length - 1 ? '1px solid var(--border-faint)' : 'none',
-                          }}>
-                            <span style={{ fontSize: '18px' }}>🍺</span>
-                            <div style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
-                              <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
-                              {p.hours && <div style={{ fontSize: '9px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>🕐 {p.hours}</div>}
-                            </div>
-                            <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                              <div style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', color: '#f59e0b', fontWeight: 700 }}>{fmtNearbyDist(p.dist)}</div>
-                              <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>🚶 {fmtWalkMins(p.dist)}</div>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {nearbyPlaces.shops.length > 0 && (
-                      <div>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '9px', color: '#22c55e', letterSpacing: '2px', marginBottom: '6px' }}>
-                          🛒 NEAREST SHOPS
-                        </div>
-                        {nearbyPlaces.shops.map((p, i) => (
-                          <button key={i} onClick={() => {
-                            const map = mapRef?.current
-                            if (map) map.flyTo([p.lat, p.lon], 16, { duration: 0.8 })
-                            setOpen(false)
-                          }} style={{
-                            width: '100%', display: 'flex', alignItems: 'center', gap: '8px',
-                            padding: '6px 0', background: 'none', border: 'none', cursor: 'pointer',
-                            borderBottom: i < nearbyPlaces.shops.length - 1 ? '1px solid var(--border-faint)' : 'none',
-                          }}>
-                            <span style={{ fontSize: '18px' }}>🛒</span>
-                            <div style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
-                              <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
-                              {p.hours && <div style={{ fontSize: '9px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>🕐 {p.hours}</div>}
-                            </div>
-                            <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                              <div style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', color: '#22c55e', fontWeight: 700 }}>{fmtNearbyDist(p.dist)}</div>
-                              <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>🚶 {fmtWalkMins(p.dist)}</div>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
 
             <div style={{
               padding: '8px 14px',
