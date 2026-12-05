@@ -1,3 +1,4 @@
+import { searchJourneys } from './journeySearch.js'
 // ═══════════════════════════════════════════════
 // HOMERUN v2 — Transport Scan Engine
 // Discovers every possible way home from any point
@@ -114,15 +115,9 @@ export async function fetchLiveDepartures(lat, lon) {
   } catch { return null }
 }
 
-export async function fetchTransitRoute(from, to) {
-  try {
-    const now  = new Date()
-    const date = now.toISOString().split('T')[0]
-    const time = now.toTimeString().slice(0, 5)
-    const r    = await fetch(`${TRANSITOUS}/plan?fromPlace=${from.lat},${from.lon}&toPlace=${to.lat},${to.lon}&datetime=${new Date().toISOString().slice(0,19)}&numItineraries=5`)
-    if (!r.ok) return null
-    return r.json()
-  } catch { return null }
+export async function fetchTransitRoute(from,to) {
+  try { return {itineraries:await searchJourneys(from,to)} }
+  catch(e){console.warn('Journey search failed',e.message);return {routingError:true,itineraries:[]}}
 }
 
 // ── Overpass deep scan ─────────────────────────
@@ -452,13 +447,13 @@ export async function computeHomeRoutes(from, to, scanResults) {
   }
 
   if (itineraries.length) {
-    itineraries.slice(0, 3).forEach((itin, idx) => {
+    itineraries.slice(0, 12).forEach((itin, idx) => {
       const legs = (itin.legs || []).map(l => ({
         icon: modeIcon(l.mode), color: modeColor(l.mode),
         label: l.route?.shortName
           ? `${l.mode === 'WALK' ? 'Walk' : l.route.shortName}${l.headsign ? ' → ' + l.headsign : ''}`
           : l.mode === 'WALK' ? 'Walk' : l.mode,
-        duration: (l.endTime - l.startTime) / 1000,
+        duration: (new Date(l.endTime)-new Date(l.startTime))/1000,
         from: l.from?.name, to: l.to?.name,
         departTime: l.startTime ? new Date(l.startTime).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : null,
         // Live Darwin data (if enriched)
@@ -466,8 +461,8 @@ export async function computeHomeRoutes(from, to, scanResults) {
       }))
       routes.push({
         id: `transit_${idx}`,
-        mode: 'transit', icon: '🚌', color: 'var(--bus)',
-        label: idx === 0 ? 'Public Transit' : 'Transit (alt)',
+        mode: 'transit', icon: (itin.legs||[]).some(l=>/RAIL|TRAIN|LONG_DISTANCE/.test(l.mode))?'🚆':'🚌', color: (itin.legs||[]).some(l=>/RAIL|TRAIN|LONG_DISTANCE/.test(l.mode))?'var(--train)':'var(--bus)',
+        label: (itin.legs||[]).some(l=>/RAIL|TRAIN|LONG_DISTANCE/.test(l.mode))?'Rail journey':'Public transport',
         duration: itin.duration,
         distance: itin.walkDistance || 0,
         geometry: null, legs,
@@ -485,7 +480,7 @@ export async function computeHomeRoutes(from, to, scanResults) {
     routes.push({
       id: 'transit', mode: 'transit', icon: '🚌', color: 'var(--bus)',
       label: 'Public Transit', unavailable: true,
-      duration: Infinity, summary: 'No transit data for this route',
+      duration: Infinity, summary: transitData?.routingError?'Routing service unavailable':'No journeys returned by provider',
       legs: [], costEstimate: '—',
     })
   }
@@ -560,9 +555,11 @@ export function parseUrlParams() {
 }
 
 function modeIcon(mode) {
+  if(/RAIL|TRAIN|LONG_DISTANCE/.test(mode||''))return '🚆'
   return { WALK:'🚶', BUS:'🚌', RAIL:'🚆', SUBWAY:'🚇', TRAM:'🚋', FERRY:'⛴️', BICYCLE:'🚴' }[mode?.toUpperCase()] || '🚌'
 }
 function modeColor(mode) {
+  if(/RAIL|TRAIN|LONG_DISTANCE/.test(mode||''))return 'var(--train)'
   return { WALK:'var(--walk)', BUS:'var(--bus)', RAIL:'var(--train)', SUBWAY:'var(--cyan)', TRAM:'var(--coach)', FERRY:'var(--ferry)' }[mode?.toUpperCase()] || 'var(--bus)'
 }
 
