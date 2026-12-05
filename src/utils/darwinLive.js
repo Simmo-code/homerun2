@@ -65,6 +65,7 @@ async function fetchDarwinDepartures(crsCode) {
       method: 'POST',
       headers: { 'Content-Type': 'text/xml; charset=utf-8' },
       body: soapBody,
+      signal: AbortSignal.timeout(12000),
     });
 
     if (!response.ok) {
@@ -92,9 +93,7 @@ function parseDarwinXml(xmlText) {
     const doc = parser.parseFromString(xmlText, 'text/xml');
 
     // Handle SOAP namespace variations
-    const services = doc.querySelectorAll('service') || 
-                     doc.getElementsByTagName('lt7:service') ||
-                     doc.getElementsByTagName('service');
+    const services = doc.getElementsByTagNameNS('*','service');
 
     const results = [];
 
@@ -102,7 +101,7 @@ function parseDarwinXml(xmlText) {
       const getTagText = (tagNames) => {
         for (const tag of (Array.isArray(tagNames) ? tagNames : [tagNames])) {
           // Try with and without namespace prefixes
-          const el = service.querySelector(tag) ||
+          const el = service.getElementsByTagNameNS('*',tag)[0] || service.querySelector(tag) ||
                      service.getElementsByTagName(tag)[0] ||
                      service.getElementsByTagName(`lt7:${tag}`)[0] ||
                      service.getElementsByTagName(`lt5:${tag}`)[0] ||
@@ -122,11 +121,10 @@ function parseDarwinXml(xmlText) {
       const delayReason = getTagText(['delayReason']);
 
       // Get destination(s)
-      const destElements = service.querySelectorAll('destination location') ||
-                           service.getElementsByTagName('location');
+      const destElements = service.getElementsByTagNameNS('*','destination')[0]?.getElementsByTagNameNS('*','location') || [];
       const destinations = [];
       for (const dest of destElements) {
-        const name = dest.querySelector('locationName')?.textContent ||
+        const name = dest.getElementsByTagNameNS('*','locationName')[0]?.textContent || dest.querySelector('locationName')?.textContent ||
                      dest.getElementsByTagName('lt4:locationName')[0]?.textContent ||
                      dest.getElementsByTagName('locationName')[0]?.textContent;
         if (name) destinations.push(name.trim());
@@ -134,15 +132,13 @@ function parseDarwinXml(xmlText) {
 
       // Get calling points for route matching
       const callingPoints = [];
-      const cpElements = service.querySelectorAll('callingPoint') ||
-                         service.getElementsByTagName('lt7:callingPoint') ||
-                         service.getElementsByTagName('callingPoint');
+      const cpElements = service.getElementsByTagNameNS('*','callingPoint');
       for (const cp of cpElements) {
-        const cpName = cp.querySelector('locationName')?.textContent ||
+        const cpName = cp.getElementsByTagNameNS('*','locationName')[0]?.textContent || cp.querySelector('locationName')?.textContent ||
                        cp.getElementsByTagName('locationName')[0]?.textContent;
-        const cpSt = cp.querySelector('st')?.textContent ||
+        const cpSt = cp.getElementsByTagNameNS('*','st')[0]?.textContent || cp.querySelector('st')?.textContent ||
                      cp.getElementsByTagName('st')[0]?.textContent;
-        const cpEt = cp.querySelector('et')?.textContent ||
+        const cpEt = cp.getElementsByTagNameNS('*','et')[0]?.textContent || cp.querySelector('et')?.textContent ||
                      cp.getElementsByTagName('et')[0]?.textContent;
         if (cpName) {
           callingPoints.push({
@@ -338,10 +334,13 @@ function getLiveStatus(service) {
 export async function enrichRailLeg(leg) {
   // Only enrich rail/train legs
   const mode = (leg.mode || leg.transitLeg?.mode || '').toUpperCase();
-  if (!['RAIL', 'TRAIN', 'SUBWAY', 'TRAM'].includes(mode) && !(typeof leg.routeType === 'string' && leg.routeType.includes('rail'))) {
+  if (!(/RAIL|TRAIN|LONG_DISTANCE|SUBURBAN/.test(mode)) && !(typeof leg.routeType === 'string' && leg.routeType.includes('rail'))) {
     return { ...leg, liveStatus: getLiveStatus(null) };
   }
 
+  const start = new Date(leg.startTime || leg.from?.departure).getTime();
+  // Darwin board is for imminent services, not tomorrow's train with the same time.
+  if (!Number.isFinite(start) || start < Date.now()-5*60000 || start > Date.now()+60*60000) return {...leg,liveStatus:{...getLiveStatus(null),confidence:'timetable',status:'timetable-only'}};
   // Get departure station CRS code
   const fromName = leg.from?.name || leg.from?.stopId || '';
   const crsCode = getCrsCode(fromName);
@@ -433,10 +432,10 @@ export async function enrichItinerary(itinerary) {
     legs: enrichedLegs,
     liveConfidence: hasCancellations ? 'disrupted' :
                     hasDelays ? 'delays' :
-                    railLegs.length > 0 ? 'confirmed' : 'timetable',
+                    railLegs.length > 0 && enrichedLegs.filter(l=>/RAIL|TRAIN|LONG_DISTANCE|SUBURBAN/.test(l.mode||'')).every(l=>l.liveStatus?.confidence==='live') ? 'confirmed' : 'timetable',
     liveMessage: hasCancellations ? 'One or more trains cancelled' :
                  hasDelays ? 'Delays on this route' :
-                 railLegs.length > 0 ? 'All trains running on time' : null,
+                 railLegs.length > 0 ? 'Some train legs checked live' : null,
   };
 }
 
