@@ -72,7 +72,10 @@ function toEpoch(t) {
 
 function arrival(j) { return toEpoch(j.legs?.[j.legs.length-1]?.endTime) || Infinity }
 function category(j) { const modes=(j.legs||[]).map(l=>String(l.mode).toUpperCase()); const rail=modes.some(m=>/RAIL|TRAIN|LONG_DISTANCE|SUBURBAN|SUBWAY|TRAM/.test(m)); const bus=modes.includes('BUS'); return rail&&bus?'Mixed':rail?'Train':bus?'Bus':modes.every(m=>m==='WALK')?'Walk':'Other' }
-function JourneyCard({ journey, index, fastest, active, onClick }) {
+function placeName(place,fallback){const n=place?.name;return !n||/^(START|END)$/i.test(n)?fallback:n}
+function serviceName(leg){const mode=String(leg.mode||'').toUpperCase();const s=modeStyle(mode);const operator=leg.liveStatus?.operator||leg.agencyName||leg.route?.agency?.name||leg.agency?.name;const route=leg.routeShortName||leg.route?.shortName;return (mode==='BUS'||mode==='SUBWAY'||mode==='TRAM')?[s.label,route].filter(Boolean).join(' '):[s.label,operator].filter(Boolean).join(' · ')}
+function dateTime(value){if(!value)return 'Time unavailable';const d=new Date(value);if(isNaN(d))return 'Time unavailable';return fmtTime(value)+(d.toDateString()!==new Date().toDateString()?' · '+d.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}):'')}
+function JourneyCard({ journey, index, fastest, active, onClick, from, to }) {
   const [expanded, setExpanded] = useState(false)
   const totalMins = Math.max(0, Math.round((arrival(journey)-Date.now())/60000))
   const depart = journey.legs?.[0]?.startTime
@@ -80,20 +83,6 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
   const transitLegs = journey.legs?.filter(l => l.mode !== 'WALK') || []
   const walkDist = journey.walkDistance || 0
   const transfers = Math.max(0, transitLegs.length - 1)
-
-  // Summarise the journey
-  const summary = journey.legs
-    ?.filter(l => l.mode !== 'WALK' || journey.legs.indexOf(l) === 0 || journey.legs.indexOf(l) === journey.legs.length-1)
-    .map(l => {
-      const s = modeStyle(l.mode)
-      if (l.mode === 'WALK') {
-        const walkDist = l.distance || 0
-        const walkMin = walkDist > 0 ? Math.max(1, Math.round(walkDist / 80)) : legDurationMins(l.startTime, l.endTime)
-        return `${s.icon} Walk ${walkMin != null ? walkMin + 'm' : ''}`
-      }
-      const name = l.routeShortName || l.mode
-      return `${s.icon} ${name}`
-    }).join(' → ') || 'Walk'
 
   const firstTransit=journey.legs?.find(l=>/RAIL|TRAIN|LONG_DISTANCE|BUS|SUBWAY|TRAM/.test(l.mode||''))
   const firstTransitTime=toEpoch(firstTransit?.startTime)
@@ -125,7 +114,7 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
               {Number.isFinite(totalMins) ? fmtMins(totalMins*60) : fmtMins(journey.duration)}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
-              Leave {fmtTime(depart)} · Arrive {fmtTime(arrive)} {arrive && depart && new Date(arrive).toDateString()!==new Date(depart).toDateString() ? new Date(arrive).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}) : ''}
+              Total from now, including waiting
             </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
@@ -150,17 +139,29 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
         </div>
 
         {tight&&<div style={{padding:8,marginBottom:8,borderRadius:6,color:'#fbbf24',background:'#fbbf2415',fontSize:13}}>Tight departure — check walking time and boarding requirements before travelling.</div>}
-        {/* Journey summary pills */}
-        <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px', lineHeight: 1.5 }}>
-          {summary}
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,padding:'12px 0',borderBottom:'1px solid var(--border-subtle)'}}>
+          <div><div style={{fontSize:12,color:'var(--text-secondary)'}}>LEAVE STARTING POINT</div><div style={{fontSize:21,fontWeight:800,color:'var(--cyan)'}}>{dateTime(depart)}</div><div style={{fontSize:14,overflowWrap:'anywhere'}}>{from?.name||'Starting point'}</div></div>
+          <div><div style={{fontSize:12,color:'var(--text-secondary)'}}>ARRIVE AT DESTINATION</div><div style={{fontSize:21,fontWeight:800,color:'var(--amber)'}}>{dateTime(arrive)}</div><div style={{fontSize:14,overflowWrap:'anywhere'}}>{to?.name||'Destination'}</div></div>
         </div>
-        <div style={{display:'flex',gap:3,marginBottom:10}}>{journey.legs?.map((l,i)=><div key={i} title={modeStyle(l.mode).label} style={{flex:Math.max(1,legDurationMins(l.startTime,l.endTime)||1),minWidth:24,background:modeStyle(l.mode).color,borderRadius:4,color:'#101820',textAlign:'center',padding:'5px 0'}}>{modeStyle(l.mode).icon}</div>)}</div>
-        <div style={{fontSize:13,color:'var(--cyan)',marginBottom:8}}>{expanded?'Hide journey steps ↑':'View journey steps ↓'}</div>
+        {transitLegs.length>0&&<div style={{margin:'12px 0'}}>
+          <div style={{fontSize:12,color:'var(--cyan)',fontWeight:700,marginBottom:6}}>YOUR TRANSPORT CONNECTIONS</div>
+          {transitLegs.map((leg,i)=><div key={i} style={{display:'flex',gap:9,padding:'9px 0',borderBottom:'1px solid var(--border-subtle)'}}>
+            <span style={{fontSize:20}}>{modeStyle(leg.mode).icon}</span>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontSize:12,color:'var(--text-secondary)'}}>{i===0?'First service':'Change '+i} · {serviceName(leg)}</div>
+              <div style={{fontSize:16,fontWeight:700,overflowWrap:'anywhere'}}><span style={{color:'var(--cyan)'}}>{dateTime(leg.startTime)}</span> {placeName(leg.from,'Boarding point')}</div>
+              <div style={{fontSize:15,overflowWrap:'anywhere'}}>↓ {dateTime(leg.endTime)} {placeName(leg.to,'Alighting point')}</div>
+              {leg.liveStatus?.platform&&<div style={{fontSize:13,color:'var(--cyan)'}}>Platform {leg.liveStatus.platform}</div>}
+              {leg.liveStatus?.status==='cancelled'&&<div style={{color:'#ef4444'}}>Cancelled</div>}
+            </div>
+          </div>)}
+        </div>}
+        <button onClick={e=>{e.stopPropagation();onClick();setExpanded(v=>!v)}} aria-expanded={expanded} style={{width:'100%',padding:12,background:'#203044',color:'#67e8f9',border:'1px solid var(--border-default)',borderRadius:8,fontSize:15,fontWeight:700,marginBottom:10}}>{expanded?'Hide full instructions ↑':'Show full walking and connection instructions ↓'}</button>
 
         {/* Stats row */}
         <div style={{ display: 'flex', gap: '12px', fontSize: '12px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
           {walkDist > 0 && <span>🚶 {fmtDist(walkDist)} walk</span>}
-          {transfers > 0 && <span>🔄 {transfers} change{transfers !== 1 ? 's' : ''}</span>}
+          {transitLegs.length>0 && <span>🔄 {transfers===0?'Direct':transfers+' change'+(transfers===1?'':'s')}</span>}
           {transitLegs.length === 0 && <span>👟 Walking only</span>}
         </div>
 
@@ -247,18 +248,18 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: '16px', fontWeight: 700, lineHeight: 1.3, marginBottom: '2px' }}>
                           {isWalk
-                            ? `Walk to ${leg.to?.name?.replace('START','your location').replace('END','destination') || 'next stop'}`
-                            : `${s.label} ${leg.routeShortName || ''} → ${leg.headsign || leg.to?.name || ''}`
+                            ? `Walk to ${placeName(leg.to,i===journey.legs.length-1?to?.name||'destination':'next stop')}`
+                            : serviceName(leg)
                           }
                         </div>
                         {!isWalk && leg.from?.name && (
                           <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                            From: {leg.from.name}
+                            Board at: {leg.from.name}
                           </div>
                         )}
                         {!isWalk && leg.to?.name && (
                           <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                            To: {leg.to.name}
+                            Get off at: {leg.to.name}
                           </div>
                         )}
 
@@ -299,7 +300,7 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
                       </div>
                       <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: '8px' }}>
                         <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: s.color, fontWeight: 600 }}>
-                          {fmtTime(leg.startTime)}
+                          {dateTime(leg.startTime)}
                         </div>
                         <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--text-muted)' }}>
                           {dur != null ? `${dur} min` : '—'}{dist > 0 ? ` · ${fmtDist(dist)}` : ''}
@@ -307,7 +308,7 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
                         {/* Show arrival time for transit legs */}
                         {!isWalk && leg.endTime && (
                           <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--text-muted)', marginTop: '1px' }}>
-                            arr {fmtTime(leg.endTime)}
+                            Arrive {dateTime(leg.endTime)}
                           </div>
                         )}
                       </div>
@@ -328,7 +329,7 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
             <div style={{ display: 'flex', gap: '10px', paddingTop: '6px' }}>
               <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: 'rgba(251,191,36,0.15)', border: '1px solid rgba(251,191,36,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px', flexShrink: 0 }}>🏠</div>
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: '13px', fontWeight: 700 }}>Arrive at destination</div>
+                <div style={{ fontSize: '13px', fontWeight: 700 }}>Arrive at {to?.name||'destination'}</div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--amber)', fontWeight: 600 }}>
                   {fmtTime(arrive)}
                 </div>
@@ -443,15 +444,15 @@ export default function GetMeHome({ from, to, onClose }) {
       {/* Backdrop */}
       <div
         onClick={onClose}
-        style={{ position: 'fixed', inset: 0, zIndex: 850, background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(3px)' }}
+        style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(3px)' }}
       />
 
       {/* Panel */}
       <div style={{
-        position: 'fixed', zIndex: 860,
-        top: '44px', left: '50%', transform: 'translateX(-50%)',
+        position: 'fixed', zIndex: 1110,
+        top: 0, left: '50%', transform: 'translateX(-50%)',
         width: 'min(500px, 100vw)',
-        height: 'calc(100vh - 44px)',
+        height: '100dvh',
         background: 'var(--surface-0)',
         display: 'flex', flexDirection: 'column',
         boxShadow: '0 8px 40px rgba(0,0,0,0.8)',
@@ -477,9 +478,9 @@ export default function GetMeHome({ from, to, onClose }) {
             </div>
             <div style={{
               fontSize: '13px', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)',
-              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+              whiteSpace: 'normal', overflowWrap:'anywhere',
             }}>
-              {from.name.split(',')[0]} → {to.name.split(',')[0]}
+              <div style={{fontSize:14,marginBottom:4}}>From: {from.name}</div><div style={{fontSize:14}}>To: {to.name}</div>
             </div>
           </div>
 
@@ -554,7 +555,7 @@ export default function GetMeHome({ from, to, onClose }) {
               {!visible.length && <p>No returned routes match this filter.</p>}
               {visible.map((j, i) => (
                 <JourneyCard
-                  key={journeys.indexOf(j)} journey={j} index={i}
+                  key={journeys.indexOf(j)} journey={j} index={i} from={from} to={to}
                   fastest={j.fastest} active={journeys.indexOf(j) === activeIdx}
                   onClick={() => setActiveIdx(journeys.indexOf(j))}
                 />
