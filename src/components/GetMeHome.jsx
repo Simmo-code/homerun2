@@ -19,6 +19,7 @@ function haversineDist(lat1, lon1, lat2, lon2) {
 }
 
 const MODE_STYLE = {
+  TAXI: {icon:'🚕',color:'#f59e0b',label:'Taxi (estimated)'},
   WALK:          { icon: '🚶', color: '#4ade80', label: 'Walk' },
   BUS:           { icon: '🚌', color: '#f59e0b', label: 'Bus' },
   RAIL:          { icon: '🚆', color: '#00d4ff', label: 'Train' },
@@ -80,7 +81,7 @@ function JourneyCard({ journey, index, fastest, active, onClick, from, to }) {
   const totalMins = Math.max(0, Math.round((arrival(journey)-Date.now())/60000))
   const depart = journey.legs?.[0]?.startTime
   const arrive = journey.legs?.[journey.legs.length-1]?.endTime
-  const transitLegs = journey.legs?.filter(l => l.mode !== 'WALK') || []
+  const transitLegs = journey.legs?.filter(l => l.mode !== 'WALK' && l.mode !== 'TAXI') || []
   const walkDist = journey.walkDistance || 0
   const transfers = Math.max(0, transitLegs.length - 1)
 
@@ -103,7 +104,7 @@ function JourneyCard({ journey, index, fastest, active, onClick, from, to }) {
     >
       {/* Card header */}
       <div style={{ padding: '12px 14px' }}>
-        <div style={{fontSize:17,fontWeight:800,marginBottom:8}}>{category(journey)}{journey.viaName?' via '+journey.viaName:''}{walkDist>0 && category(journey)!=='Walk'?' + walking':''}</div>
+        <div style={{fontSize:17,fontWeight:800,marginBottom:8}}>{journey.accessStation?(journey.accessMode==='TAXI'?'Taxi to ':'Walk to ')+journey.accessStation+' · train':category(journey)}{journey.viaName?' via '+journey.viaName:''}{walkDist>0 && category(journey)!=='Walk'?' + walking':''}</div>
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '6px' }}>
           <div>
             <div style={{
@@ -138,6 +139,7 @@ function JourneyCard({ journey, index, fastest, active, onClick, from, to }) {
           </div>
         </div>
 
+        {journey.accessEstimated&&<div style={{fontSize:13,color:'#fbbf24',margin:'6px 0'}}>Station access time estimated; {journey.accessMode==='TAXI'?'taxi availability and pickup time not confirmed.':'check walking directions.'}</div>}
         {tight&&<div style={{padding:8,marginBottom:8,borderRadius:6,color:'#fbbf24',background:'#fbbf2415',fontSize:13}}>Tight departure — check walking time and boarding requirements before travelling.</div>}
         <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,padding:'12px 0',borderBottom:'1px solid var(--border-subtle)'}}>
           <div><div style={{fontSize:12,color:'var(--text-secondary)'}}>LEAVE STARTING POINT</div><div style={{fontSize:21,fontWeight:800,color:'var(--cyan)'}}>{dateTime(depart)}</div><div style={{fontSize:14,overflowWrap:'anywhere'}}>{from?.name||'Starting point'}</div></div>
