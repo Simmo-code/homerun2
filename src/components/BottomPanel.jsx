@@ -157,7 +157,7 @@ function RouteCard({ route, active, onClick }) {
                 <span style={{
                   padding: '2px 7px', borderRadius: '4px', fontSize: '9px', fontWeight: 700, letterSpacing: '1px',
                   background: 'rgba(0,230,118,0.1)', color: 'var(--live)', border: '1px solid rgba(0,230,118,0.25)',
-                }}>⚡ FASTEST</span>
+                }}>EARLIEST PUBLIC TRANSPORT</span>
               )}
               {route.costEstimate && !route.unavailable && (
                 <span style={{
@@ -168,12 +168,12 @@ function RouteCard({ route, active, onClick }) {
             </div>
           </div>
           <div style={{ fontSize: '12px', color: 'var(--text-primary)', lineHeight: 1.4,
-            whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            whiteSpace: 'normal', overflowWrap:'anywhere' }}>
             {route.summary}
           </div>
           {route.departTime && (
             <div style={{ fontSize: '11px', color: 'var(--amber)', fontFamily: 'var(--font-mono)', marginTop: '3px' }}>
-              Departs {route.departTime}
+              Leave {route.departTime}{route.arriveTime?' · Arrive '+route.arriveTime:''}
             </div>
           )}
           {/* Show leg details for transit routes */}
@@ -202,7 +202,7 @@ function RouteCard({ route, active, onClick }) {
                       </div>
                     )}
                     <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                      {leg.duration ? fmtDuration(leg.duration / 60) : ''}
+                      {leg.duration ? fmtDuration(leg.duration) : ''}{leg.arriveTime&&<div>Arr. {leg.arriveTime}</div>}
                     </div>
                   </div>
                 </div>
