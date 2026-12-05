@@ -568,6 +568,7 @@ export default function BottomPanel({
         {/* ── HOME ROUTES TAB ── */}
         {tab === 'HOME ROUTES' && (
           <div>
+            {from&&to&&<button onClick={()=>onGetMeHome(null)} style={{width:'100%',padding:12,marginBottom:10,borderRadius:8,background:'#087b91',color:'white',fontSize:15,fontWeight:700,border:0}}>🚆 More journeys / travel via a station</button>}
             {!to && (
               <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: '11px', lineHeight: 2 }}>
                 <div style={{ fontSize: '28px', marginBottom: '8px', opacity: 0.3 }}>🏠</div>
