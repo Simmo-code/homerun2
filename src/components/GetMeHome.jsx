@@ -3,7 +3,8 @@
 // With live Darwin train verification for rail legs
 
 import { useState, useCallback, useEffect } from 'react'
-import { fmtDist, fmtDuration } from '../utils/api'
+import { fmtDist, fmtDuration, geocodeSearch } from '../utils/api'
+import { searchJourneys } from '../utils/journeySearch.js'
 import { enrichAllItineraries } from '../utils/darwinLive.js'
 
 const TRANSITOUS = 'https://api.transitous.org/api/v1/plan'
@@ -108,7 +109,7 @@ function JourneyCard({ journey, index, fastest, active, onClick }) {
     >
       {/* Card header */}
       <div style={{ padding: '12px 14px' }}>
-        <div style={{fontSize:17,fontWeight:800,marginBottom:8}}>{category(journey)}{walkDist>0 && category(journey)!=='Walk'?' + walking':''}</div>
+        <div style={{fontSize:17,fontWeight:800,marginBottom:8}}>{category(journey)}{journey.viaName?' via '+journey.viaName:''}{walkDist>0 && category(journey)!=='Walk'?' + walking':''}</div>
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '6px' }}>
           <div>
             <div style={{
@@ -344,8 +345,12 @@ export default function GetMeHome({ from, to, onClose }) {
   const [searched,   setSearched]  = useState(false)
   const [filter,setFilter]=useState('All')
   const [sort,setSort]=useState('arrival')
+  const [viaText,setViaText]=useState('')
+  const [viaOptions,setViaOptions]=useState([])
+  const [via,setVia]=useState(null)
+  const [viaError,setViaError]=useState('')
 
-  const fetchJourneys = useCallback(async () => {
+  const fetchJourneys = useCallback(async (expandedSearch=false,viaOverride=undefined) => {
     if (!from || !to) return
     setLoading(true)
     setError(null)
@@ -353,31 +358,8 @@ export default function GetMeHome({ from, to, onClose }) {
     setSearched(true)
 
     try {
-      const now = new Date()
-      const railModes = 'RAIL,HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_FAST_RAIL,REGIONAL_RAIL'
-      async function search(time, modes) {
-        const params = new URLSearchParams({fromPlace:from.lat+','+from.lon,toPlace:to.lat+','+to.lon,time:time.toISOString(),numItineraries:'10',searchWindow:'7200',maxPreTransitTime:'1800',maxPostTransitTime:'1800'})
-        if(modes) params.set('transitModes',modes)
-        const res=await fetch(TRANSITOUS+'?'+params,{signal:AbortSignal.timeout(25000)})
-        if(!res.ok) throw new Error('Routing API error '+res.status)
-        const data=await res.json()
-        if(data.error) throw new Error(String(data.error))
-        return data.itineraries || data.plan?.itineraries || []
-      }
-      const results=await Promise.allSettled([search(now),search(now,railModes)])
-      let candidates=results.flatMap(r=>r.status==='fulfilled'?r.value:[])
-      if(!candidates.length && results.some(r=>r.status==='fulfilled')) {
-        const later=new Date(now.getTime()+6*3600000)
-        try { candidates=await search(later) } catch(e) { console.warn('Later search failed',e) }
-      }
-      const seen=new Set()
-      const itins=candidates.filter(j=>{
-        if(!j.legs?.length)return false
-        const key=JSON.stringify(j.legs.map(l=>[l.mode,l.startTime,l.endTime,l.from?.name,l.to?.name]))
-        if(seen.has(key))return false
-        seen.add(key);return true
-      })
-      if(!itins.length) throw new Error(results.every(r=>r.status==='rejected')?'Routing service unavailable — try again':'No routes returned — check National Rail for other services')
+      const itins=await searchJourneys(from,to,{alternatives:expandedSearch===true,via:viaOverride===undefined?via:viaOverride})
+      if(!itins.length)throw Error('No journeys returned. Try a later departure or check National Rail.')
 
       // Enrich rail legs with live Darwin data (platform, delays, cancellations)
       let enriched = itins
@@ -440,7 +422,7 @@ export default function GetMeHome({ from, to, onClose }) {
     }
 
     setLoading(false)
-  }, [from, to])
+  }, [from, to, via])
 
   // Auto-fetch on mount
   useEffect(() => {
@@ -495,7 +477,7 @@ export default function GetMeHome({ from, to, onClose }) {
             </div>
           </div>
 
-          <button onClick={fetchJourneys} style={{
+          <button onClick={()=>fetchJourneys()} style={{
             height: '32px', padding: '0 12px', borderRadius: '7px', flexShrink: 0,
             border: '1px solid var(--border-default)', background: 'var(--surface-2)',
             color: 'var(--text-secondary)', cursor: 'pointer',
@@ -510,6 +492,15 @@ export default function GetMeHome({ from, to, onClose }) {
         {/* Content */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '12px 14px' }}>
 
+          <div style={{padding:12,background:'var(--surface-1)',borderRadius:10,marginBottom:12}}>
+          <label style={{display:'block',fontSize:14,marginBottom:6}}>Travel via (optional)</label>
+          <div style={{display:'flex',gap:6}}><input value={viaText} onChange={e=>{setViaText(e.target.value);setVia(null);setViaOptions([])}} placeholder="e.g. London Euston" style={{flex:1,minWidth:0,padding:10,background:'var(--surface-2)',color:'var(--text-primary)',border:'1px solid var(--border-default)',borderRadius:6}}/><button onClick={async()=>{setViaError('');const options=await geocodeSearch(viaText);setViaOptions(options);if(!options.length)setViaError('No matching locations')}}>Find</button></div>
+          {viaError&&<p>{viaError}</p>}
+          {viaOptions.map((p,i)=><button key={i} style={{display:'block',width:'100%',padding:9,textAlign:'left'}} onClick={()=>{setVia(p);setViaText(p.name);setViaOptions([]);fetchJourneys(false,p)}}>{p.name}</button>)}
+          {via&&<button onClick={()=>{setVia(null);setViaText('');fetchJourneys(false,null)}}>Clear via: {via.name} ×</button>}
+          <button disabled={loading} onClick={()=>fetchJourneys(true)} style={{display:'block',marginTop:10,padding:10,width:'100%',background:'#087b91',color:'white',borderRadius:8,border:0,fontSize:14}}>Search more routes and later trains</button>
+          <div style={{display:'flex',gap:14,marginTop:12}}><a href="https://www.nationalrail.co.uk/" target="_blank" rel="noopener noreferrer" style={{color:'var(--cyan)'}}>National Rail ↗</a><a href="https://www.thetrainline.com/" target="_blank" rel="noopener noreferrer" style={{color:'var(--cyan)'}}>Trainline ↗</a></div>
+        </div>
           {/* Loading */}
           {loading && (
             <div>
@@ -537,7 +528,7 @@ export default function GetMeHome({ from, to, onClose }) {
               <div style={{ fontSize: '24px', marginBottom: '8px' }}>⚠️</div>
               {error}
               <div style={{ marginTop: '12px' }}>
-                <button onClick={fetchJourneys} style={{
+                <button onClick={()=>fetchJourneys()} style={{
                   padding: '8px 16px', borderRadius: '7px',
                   border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.1)',
                   color: '#ef4444', cursor: 'pointer', fontFamily: 'var(--font-ui)', fontSize: '13px', fontWeight: 600,
