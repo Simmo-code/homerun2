@@ -10,7 +10,7 @@ const TILE_LAYERS = {
 
 const OVERPASS_MIRRORS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
 ]
 
 // Haversine distance in metres
@@ -46,6 +46,7 @@ export default function TopBar({ from, scanState, onShare, onReset, onRetry, map
   const [toolbarOpen,setToolbarOpen]=useState(false)
   const [panelOpen,setPanelOpen]=useState(false)
   const [searchRadius,setSearchRadius]=useState(1500)
+  const [source,setSource]=useState('')
   const cacheRef=useRef(new Map())
   const abortRef=useRef(null)
   const nearbyMarkersRef=useRef([])
@@ -69,9 +70,9 @@ export default function TopBar({ from, scanState, onShare, onReset, onRetry, map
     const key=from.lat+','+from.lon+':'+category
     if(!force&&cacheRef.current.has(key)){
       const cached=cacheRef.current.get(key)
-      setNearbyPlaces(cached.places);setSearchRadius(cached.radius);setNearbyError('');setNearbyLoading(false);return
+      setNearbyPlaces(cached.places);setSource(cached.source||'');setSearchRadius(cached.radius);setNearbyError('');setNearbyLoading(false);return
     }
-    setNearbyLoading(true);setNearbyError('');setNearbyPlaces(null);setSearchRadius(1500)
+    setNearbyLoading(true);setNearbyError('');setNearbyPlaces(null);setSearchRadius(1500);setSource('')
     const tags={
       food:['["amenity"~"^(pub|bar|cafe|restaurant|fast_food)$"]'],
       shops:['["shop"~"^(convenience|supermarket|general|bakery|chemist)$"]'],
@@ -80,8 +81,35 @@ export default function TopBar({ from, scanState, onShare, onReset, onRetry, map
     }
     const selectors=category==='all'?Object.values(tags).flat():tags[category]
     try{
-      let places=[],radius=1500
-      for(const distance of [1500,5000]){
+      let places=[],radius=1500,provider='Live OpenStreetMap'
+      try {
+        if(from.lat>=49&&from.lat<=61&&from.lon>=-9&&from.lon<=3){
+          const base=import.meta.env.BASE_URL+'amenities/'
+          const read=async file=>{
+            const res=await fetch(base+file+'.json',{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])})
+            if(!res.ok)throw Error('Local amenities HTTP '+res.status)
+            return res.json()
+          }
+          const index=await read('index')
+          const keys=new Set(index.tiles)
+          const dy=5000/110000,dx=dy/Math.max(.1,Math.cos(from.lat*Math.PI/180))
+          const files=[]
+          for(let y=Math.floor((from.lat-dy)*4);y<=Math.floor((from.lat+dy)*4);y++)
+            for(let x=Math.floor((from.lon-dx)*4);x<=Math.floor((from.lon+dx)*4);x++){
+              const key=y+'_'+x;if(keys.has(key))files.push(key)
+            }
+          const rows=(await Promise.all(files.map(read))).flat()
+          const candidates=rows.filter(r=>category==='all'||r[4]===category).map(r=>({id:r[0],lat:r[1],lon:r[2],name:r[3],category:r[4],type:r[5],hours:r[6],dist:haversineDist(from.lat,from.lon,r[1],r[2])})).filter(p=>p.dist<=5000).sort((a,b)=>a.dist-b.dist)
+          if(candidates.length){
+            radius=candidates.some(p=>p.dist<=1500)?1500:5000
+            places=candidates.filter(p=>p.dist<=radius)
+            provider='Hosted OpenStreetMap data · '+index.generated
+          }
+        }
+      }catch(e){console.warn('Hosted amenities unavailable',e.message)}
+      if(controller.signal.aborted)return
+
+      for(const distance of (places.length?[]:[1500,5000])){
         radius=distance
         if(request!==requestRef.current)return
         setSearchRadius(distance)
@@ -111,7 +139,7 @@ export default function TopBar({ from, scanState, onShare, onReset, onRetry, map
       const unique=[]
       for(const p of places){if(!unique.some(q=>q.name===p.name&&q.category===p.category&&haversineDist(p.lat,p.lon,q.lat,q.lon)<35))unique.push(p)}
       const limited=Object.keys(tags).flatMap(k=>unique.filter(p=>p.category===k).slice(0,12)).sort((a,b)=>a.dist-b.dist)
-      if(request===requestRef.current){cacheRef.current.set(key,{places:limited,radius});setNearbyPlaces(limited)}
+      if(request===requestRef.current){cacheRef.current.set(key,{places:limited,radius,source:provider});setSource(provider);setSearchRadius(radius);setNearbyPlaces(limited)}
     }catch(e){if(request===requestRef.current&&!controller.signal.aborted)setNearbyError(e.message)}
     finally{controller.abort();if(request===requestRef.current)setNearbyLoading(false)}
   },[from])
@@ -237,7 +265,7 @@ export default function TopBar({ from, scanState, onShare, onReset, onRetry, map
       {from&&!open&&<div style={{position:'fixed',top:58,left:10,right:10,zIndex:890,display:'flex',gap:5,flexWrap:'wrap'}}>
         <button aria-expanded={toolbarOpen} onClick={()=>{if(toolbarOpen){setToolbarOpen(false);setPanelOpen(false)}else setToolbarOpen(true)}} style={{padding:'9px 12px',borderRadius:9,border:'1px solid #526379',background:'#142333',color:'white',fontSize:14}}>📍 Nearby {toolbarOpen?'▴':'▾'}</button>
         {!toolbarOpen&&showFacilities&&<button onClick={()=>setPanelOpen(p=>!p)} style={{padding:'9px 12px',borderRadius:9,background:'#142333',color:'white',border:'1px solid #526379'}}>{panelOpen?'Hide':'Show'} results</button>}
-        {toolbarOpen&&<><button onClick={hideFacilities} style={{padding:'8px 10px',borderRadius:9,border:'1px solid #526379',background:!showFacilities?'#087b91':'#142333',color:'white',fontSize:13}}>🚆 Transport</button>
+        {toolbarOpen&&<><a href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent('shops and restaurants near '+from.lat+','+from.lon)} target="_blank" rel="noopener noreferrer" style={{padding:'8px 10px',background:'#142333',color:'#67e8f9',border:'1px solid #526379',borderRadius:9,fontSize:13}}>🗺 Google Maps</a><button onClick={hideFacilities} style={{padding:'8px 10px',borderRadius:9,border:'1px solid #526379',background:!showFacilities?'#087b91':'#142333',color:'white',fontSize:13}}>🚆 Transport</button>
         {Object.entries(categories).map(([key,cfg])=><button key={key} onClick={()=>{chooseCategory(key);setToolbarOpen(false)}} style={{padding:'8px 9px',borderRadius:9,border:'1px solid '+cfg.color,background:showFacilities&&filter===key?'#34465a':'#142333',color:'white',fontSize:13}}>{cfg.icon} {cfg.label}</button>)}</>}
       </div>}
       {from&&showFacilities&&panelOpen&&!open&&<section style={{position:'fixed',top:toolbarOpen?184:108,left:10,right:10,maxWidth:440,maxHeight:'36dvh',overflowY:'auto',zIndex:889,background:'#101b2a',border:'1px solid #526379',borderRadius:12,padding:12,color:'white',boxShadow:'0 4px 16px #0008'}}>
@@ -252,6 +280,7 @@ export default function TopBar({ from, scanState, onShare, onReset, onRetry, map
           <span style={{fontSize:20}}>{categories[p.category].icon}</span><span style={{flex:1}}><strong style={{fontSize:15}}>{p.name}</strong><br/><span style={{fontSize:12,color:'#bac6d6'}}>{p.hours?'Listed hours: '+p.hours:'Hours unavailable'}</span></span><span style={{fontSize:13,textAlign:'right'}}>{fmtNearbyDist(p.dist)}<br/>~{fmtWalkMins(p.dist)}</span>
         </button>)}
         <a style={{display:'block',padding:'10px 0',color:'#67e8f9'}} target="_blank" rel="noopener noreferrer" href={'https://www.google.com/maps/search/'+encodeURIComponent(({food:'pubs cafes restaurants',shops:'supermarkets',facilities:'public toilets',stay:'hotels',all:'nearby amenities'})[filter]||'nearby amenities')+'/@'+from.lat+','+from.lon+',15z'}>Search this area in Google Maps ↗</a>
+        {source&&<div style={{fontSize:12,color:'#67e8f9',marginTop:6}}>{source}</div>}
         <div style={{fontSize:11,color:'#bac6d6',marginTop:8}}>Distances are straight-line; walking times are estimates. Opening hours are mapped information, not live. © OpenStreetMap contributors</div>
       </section>}
 
