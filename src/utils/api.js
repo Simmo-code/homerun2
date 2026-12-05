@@ -447,14 +447,17 @@ export async function computeHomeRoutes(from, to, scanResults) {
   }
 
   if (itineraries.length) {
-    itineraries.slice(0, 12).forEach((itin, idx) => {
+    const selected=itineraries.slice(0,12)
+    for(const itin of itineraries.filter(j=>j.accessStation)){if(!selected.some(j=>j.accessStation===itin.accessStation&&j.accessMode===itin.accessMode))selected.push(itin)}
+    selected.forEach((itin, idx) => {
       const legs = (itin.legs || []).map(l => ({
         icon: modeIcon(l.mode), color: modeColor(l.mode),
-        label: l.route?.shortName
+        label: l.mode==='TAXI'?'Taxi to station (estimate)': /RAIL|TRAIN|LONG_DISTANCE/.test(l.mode||'') ? 'Train'+(l.liveStatus?.operator?' · '+l.liveStatus.operator:'') : l.route?.shortName
           ? `${l.mode === 'WALK' ? 'Walk' : l.route.shortName}${l.headsign ? ' → ' + l.headsign : ''}`
           : l.mode === 'WALK' ? 'Walk' : l.mode,
         duration: (new Date(l.endTime)-new Date(l.startTime))/1000,
-        from: l.from?.name, to: l.to?.name,
+        from: l.from?.name==='START'?from.name:l.from?.name, to: l.to?.name==='END'?to.name:l.to?.name,
+        arriveTime: l.endTime ? new Date(l.endTime).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : null,
         departTime: l.startTime ? new Date(l.startTime).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : null,
         // Live Darwin data (if enriched)
         liveStatus: l.liveStatus || null,
@@ -463,10 +466,12 @@ export async function computeHomeRoutes(from, to, scanResults) {
         id: `transit_${idx}`,
         mode: 'transit', icon: (itin.legs||[]).some(l=>/RAIL|TRAIN|LONG_DISTANCE/.test(l.mode))?'🚆':'🚌', color: (itin.legs||[]).some(l=>/RAIL|TRAIN|LONG_DISTANCE/.test(l.mode))?'var(--train)':'var(--bus)',
         label: (itin.legs||[]).some(l=>/RAIL|TRAIN|LONG_DISTANCE/.test(l.mode))?'Rail journey':'Public transport',
-        duration: itin.duration,
+        duration: Math.max(0,(new Date(itin.legs.at(-1).endTime).getTime()-Date.now())/1000),
+        accessStation: itin.accessStation, accessMode: itin.accessMode,
+        arriveTime: legs.at(-1)?.arriveTime,
         distance: itin.walkDistance || 0,
         geometry: null, legs,
-        summary: legs.map(l => `${l.icon} ${l.label}`).join(' → '),
+        summary: itin.accessStation ? (itin.accessMode==='TAXI'?'Taxi (estimated)':'Walk (estimated)')+' to '+itin.accessStation+' · then train' : legs.filter(l=>l.icon!=='🚶').map(l=>l.from+' → '+l.to).join(' · ') || 'Walking journey',
         transfers: itin.transfers || 0,
         costEstimate: 'Fare applies',
         departTime: legs[0]?.departTime,
@@ -488,10 +493,12 @@ export async function computeHomeRoutes(from, to, scanResults) {
   routes.sort((a, b) => {
     if (a.unavailable) return 1
     if (b.unavailable) return -1
-    return a.duration - b.duration
+    const rank=r=>r.mode==='transit'&&r.liveConfidence!=='disrupted'?0:r.mode==='walk'&&r.distance<=5000?1:r.mode==='taxi'?2:r.mode==='cycle'?3:r.mode==='drive'?4:5
+    return rank(a)-rank(b)||a.duration-b.duration
   })
 
-  if (routes[0] && !routes[0].unavailable) routes[0].fastest = true
+  const first=routes.find(r=>r.mode==='transit'&&!r.unavailable&&r.liveConfidence!=='disrupted')
+  if(first)first.fastest=true
   return routes
 }
 
@@ -555,10 +562,12 @@ export function parseUrlParams() {
 }
 
 function modeIcon(mode) {
+  if(mode==='TAXI')return '🚕'
   if(/RAIL|TRAIN|LONG_DISTANCE/.test(mode||''))return '🚆'
   return { WALK:'🚶', BUS:'🚌', RAIL:'🚆', SUBWAY:'🚇', TRAM:'🚋', FERRY:'⛴️', BICYCLE:'🚴' }[mode?.toUpperCase()] || '🚌'
 }
 function modeColor(mode) {
+  if(mode==='TAXI')return 'var(--taxi)'
   if(/RAIL|TRAIN|LONG_DISTANCE/.test(mode||''))return 'var(--train)'
   return { WALK:'var(--walk)', BUS:'var(--bus)', RAIL:'var(--train)', SUBWAY:'var(--cyan)', TRAM:'var(--coach)', FERRY:'var(--ferry)' }[mode?.toUpperCase()] || 'var(--bus)'
 }
