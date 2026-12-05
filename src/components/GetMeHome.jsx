@@ -4,7 +4,7 @@
 
 import { useState, useCallback, useEffect } from 'react'
 import { fmtDist, fmtDuration, geocodeSearch } from '../utils/api'
-import { searchJourneys } from '../utils/journeySearch.js'
+import { searchJourneys, nearbyRailStations } from '../utils/journeySearch.js'
 import { enrichAllItineraries } from '../utils/darwinLive.js'
 
 const TRANSITOUS = 'https://api.transitous.org/api/v1/plan'
@@ -358,16 +358,23 @@ export default function GetMeHome({ from, to, onClose }) {
   const [viaOptions,setViaOptions]=useState([])
   const [via,setVia]=useState(null)
   const [viaError,setViaError]=useState('')
+  const [stations,setStations]=useState([])
+  const [station,setStation]=useState(null)
+  const [stationReports,setStationReports]=useState([])
+  const [stationError,setStationError]=useState('')
+  useEffect(()=>{let cancelled=false;if(from)nearbyRailStations(from).then(s=>{if(!cancelled)setStations(s)}).catch(e=>{if(!cancelled)setStationError(e.message)});return()=>{cancelled=true}},[from])
 
-  const fetchJourneys = useCallback(async (expandedSearch=false,viaOverride=undefined) => {
+  const fetchJourneys = useCallback(async (expandedSearch=false,viaOverride=undefined,stationOverride=undefined) => {
     if (!from || !to) return
     setLoading(true)
     setError(null)
     setJourneys([])
+    setStationReports([])
     setSearched(true)
 
     try {
-      const itins=await searchJourneys(from,to,{alternatives:expandedSearch===true,via:viaOverride===undefined?via:viaOverride})
+      const itins=await searchJourneys(from,to,{alternatives:expandedSearch===true,via:viaOverride===undefined?via:viaOverride,station:stationOverride===undefined?station:stationOverride})
+      setStationReports(itins.stationDiagnostics||[])
       if(!itins.length)throw Error('No journeys returned. Try a later departure or check National Rail.')
 
       // Enrich rail legs with live Darwin data (platform, delays, cancellations)
@@ -431,7 +438,7 @@ export default function GetMeHome({ from, to, onClose }) {
     }
 
     setLoading(false)
-  }, [from, to, via])
+  }, [from, to, via, station])
 
   // Auto-fetch on mount
   useEffect(() => {
@@ -502,14 +509,19 @@ export default function GetMeHome({ from, to, onClose }) {
         <div style={{ flex: 1, overflowY: 'auto', padding: '12px 14px' }}>
 
           <div style={{padding:12,background:'var(--surface-1)',borderRadius:10,marginBottom:12}}>
-          <label style={{display:'block',fontSize:14,marginBottom:6}}>Travel via (optional)</label>
-          <div style={{display:'flex',gap:6}}><input value={viaText} onChange={e=>{setViaText(e.target.value);setVia(null);setViaOptions([])}} placeholder="e.g. London Euston" style={{flex:1,minWidth:0,padding:10,background:'var(--surface-2)',color:'var(--text-primary)',border:'1px solid var(--border-default)',borderRadius:6}}/><button onClick={async()=>{setViaError('');const options=await geocodeSearch(viaText);setViaOptions(options);if(!options.length)setViaError('No matching locations')}}>Find</button></div>
+          <label style={{display:'block',fontSize:15,marginBottom:6}}>Departure railway station</label>
+          <select disabled={loading} value={station?.id||''} onChange={e=>{const chosen=stations.find(s=>String(s.id)===e.target.value)||null;setStation(chosen);setVia(null);setViaText('');setViaOptions([]);fetchJourneys(false,null,chosen)}} style={{width:'100%',padding:12,marginBottom:12,background:'var(--surface-2)',color:'var(--text-primary)',border:'1px solid var(--border-default)',borderRadius:8,fontSize:15}}><option value=''>Automatically compare stations</option>{stations.map((s,i)=><option key={s.id} value={s.id}>{s.name}{i===0?' (nearest)':''} · {fmtDist(haversineDist(from.lat,from.lon,s.lat,s.lon))}</option>)}</select>
+          {stationError&&<p style={{color:'#fbbf24'}}>Station list unavailable: {stationError}</p>}
+          {station&&<p style={{fontSize:13,color:'var(--cyan)'}}>Only show journeys boarding at {station.name}. Includes estimated access time.</p>}
+          {!station&&<label style={{display:'block',fontSize:14,marginBottom:6}}>Travel via (optional)</label>}
+          {!station&&<div style={{display:'flex',gap:6}}><input value={viaText} onChange={e=>{setViaText(e.target.value);setVia(null);setViaOptions([])}} placeholder="e.g. London Euston" style={{flex:1,minWidth:0,padding:10,background:'var(--surface-2)',color:'var(--text-primary)',border:'1px solid var(--border-default)',borderRadius:6}}/><button onClick={async()=>{setViaError('');const options=await geocodeSearch(viaText);setViaOptions(options);if(!options.length)setViaError('No matching locations')}}>Find</button></div>}
           {viaError&&<p>{viaError}</p>}
           {viaOptions.map((p,i)=><button key={i} style={{display:'block',width:'100%',padding:9,textAlign:'left'}} onClick={()=>{setVia(p);setViaText(p.name);setViaOptions([]);fetchJourneys(false,p)}}>{p.name}</button>)}
           {via&&<button onClick={()=>{setVia(null);setViaText('');fetchJourneys(false,null)}}>Clear via: {via.name} ×</button>}
           <button disabled={loading} onClick={()=>fetchJourneys(true)} style={{display:'block',marginTop:10,padding:10,width:'100%',background:'#087b91',color:'white',borderRadius:8,border:0,fontSize:14}}>Search more routes and later trains</button>
           <div style={{display:'flex',gap:14,marginTop:12}}><a href="https://www.nationalrail.co.uk/" target="_blank" rel="noopener noreferrer" style={{color:'var(--cyan)'}}>National Rail ↗</a><a href="https://www.thetrainline.com/" target="_blank" rel="noopener noreferrer" style={{color:'var(--cyan)'}}>Trainline ↗</a></div>
         </div>
+          {!loading&&stationReports.length>0&&<details open={!!station} style={{padding:12,marginBottom:12,border:'1px solid var(--border-default)',borderRadius:8}}><summary style={{fontSize:15,fontWeight:700}}>Railway station search results</summary>{stationReports.map((r,i)=><div key={i} style={{padding:'8px 0',borderBottom:'1px solid var(--border-subtle)',fontSize:13}}><strong>{r.station} {r.mode?'· '+r.mode:''}</strong><div>{r.status}</div>{r.returned!=null&&<div style={{color:'var(--text-secondary)'}}>{r.returned} returned · {r.accepted} accepted</div>}</div>)}</details>}
           {/* Loading */}
           {loading && (
             <div>
