@@ -35,8 +35,10 @@ export async function searchJourneys(from,to,{alternatives=false,via=null,statio
   async function stationOptions(){
    let stations
    try{stations=station?[station]: (await nearbyRailStations(from)).slice(0,alternatives?3:2)}catch(e){diagnostics.push({station:'Nearby stations',status:'Lookup failed: '+e.message});return []}
+   if(!stations.length)diagnostics.push({station:'Nearby stations',status:'No railway stations in the hosted lookup area'})
    const tasks=stations.flatMap((s,i)=>[...(dist(from,s)<=5000?[{s,mode:'WALK'}]:[]),...(dist(from,s)>1000?[{s,mode:'TAXI'}]:[])])
    const settled=await Promise.allSettled(tasks.map(async ({s,mode})=>{
+    const report={station:s.name,mode,status:'Searching',returned:0,accepted:0};diagnostics.push(report)
     const d=dist(from,s)
     let distance=d*1.35,seconds=Math.ceil(distance/80)*60
     if(mode==='TAXI'){
@@ -48,13 +50,12 @@ export async function searchJourneys(from,to,{alternatives=false,via=null,statio
     }
     const accessEnd=time.getTime()+seconds*1000
     const ready=new Date(accessEnd+5*60000)
-    const report={station:s.name,mode,status:'Searching',returned:0,accepted:0};diagnostics.push(report)
     let journeys=[]
-    try{const ids=await resolveRailStop(s);report.stopIds=ids.map(p=>p.id);const responses=await Promise.allSettled(ids.map(p=>query({...s,stopId:p.id},to,ready,rail)));if(responses.every(r=>r.status==='rejected'))throw Error(responses[0].reason.message);journeys=responses.flatMap(r=>r.status==='fulfilled'?r.value:[])}catch(e){report.status='Identifier search failed: '+e.message+'; trying coordinates';try{journeys=await query(s,to,ready,rail)}catch(err){report.status='Routing failed: '+err.message;return []}}
+    try{const ids=await resolveRailStop(s);report.stopIds=ids.map(p=>p.id);const responses=await Promise.allSettled(ids.map(p=>query({...s,stopId:p.id},to,ready,rail)));if(responses.every(r=>r.status==='rejected'))throw Error(responses[0].reason.message);journeys=responses.flatMap(r=>r.status==='fulfilled'?r.value:[])}catch(e){report.lookupWarning='Identifier search failed: '+e.message+'; tried coordinates';try{journeys=await query(s,to,ready,rail)}catch(err){report.status='Routing failed: '+err.message;return []}}
     report.returned=journeys.length
     const accepted=journeys.filter(j=>{
      const first=j.legs?.find(l=>l.mode!=='WALK')
-     if(!first||!railLeg(first)||new Date(first.startTime).getTime()<ready.getTime())return false
+     if(!first||!railLeg(first)||!Number.isFinite(new Date(first.startTime).getTime())||new Date(first.startTime).getTime()<ready.getTime())return false
      const p=first.from
      const normal=n=>String(n||'').toLowerCase().replace(/\s+(railway|rail|train) station$/,'').replace(/\s+station$/,'').trim()
      if(report.stopIds?.includes(p?.stopId))return true
@@ -63,6 +64,7 @@ export async function searchJourneys(from,to,{alternatives=false,via=null,statio
     }).slice(0,3).map(j=>({...j,accessStation:s.name,accessMode:mode,accessEstimated:true,legs:[{mode,startTime:time.toISOString(),endTime:new Date(accessEnd).toISOString(),from:{...from,name:from.name||'Landing location'},to:s,distance,accessEstimated:true},...j.legs],walkDistance:(j.walkDistance||0)+(mode==='WALK'?distance:0),duration:(end(j)-time.getTime())/1000}))
     report.accepted=accepted.length;report.status=accepted.length?'Journeys found':journeys.length?'No returned journey boards at this station after access time':'Provider returned no onward journeys';return accepted
    }))
+   settled.forEach((r,i)=>{if(r.status==='rejected'){const t=tasks[i];const report=diagnostics.find(d=>d.station===t.s.name&&d.mode===t.mode);if(report)report.status='Search failed: '+r.reason.message}})
    return settled.flatMap(r=>r.status==='fulfilled'?r.value:[])
   }
   let results
